@@ -17,6 +17,8 @@ CSS_PAGINA = """
 .reason {color: #6B7280; font-size: .82rem;}
 [class*="st-key-approve_"] button {border: 1.5px solid #374151; font-weight: 600;}
 [class*="st-key-reject_"] button, [class*="st-key-del_"] button {color: #6B7280;}
+[class*="st-key-role_"] button {color: #4F46E5;}
+.dt-list {color: #4B5563; font-size: .82rem; margin-top: .15rem;}
 """
 
 
@@ -33,6 +35,33 @@ def carica_utenti():
     except Exception as e:
         st.error(f"Error connecting to the server: {e}")
     return None
+
+
+# DT di tutti gli utenti, raggruppati per proprietario {user_id: [dt, ...]}
+def carica_dt():
+    try:
+        r = factory("GET", "/api/user_dt", params={"all": 1})
+        if r.status_code == 200:
+            per_utente = {}
+            for dt in r.json().get("dts", []):
+                per_utente.setdefault(dt.get("owner_id"), []).append(dt)
+            return per_utente
+    except Exception:
+        pass
+    return None  # factory non raggiungibile: i DT non si mostrano
+
+
+def cambia_ruolo(utente, ruolo):
+    try:
+        r = requests.post(
+            f"{AUTH_URL}/api/admin/set_role",
+            json={"email": admin_email(), "user_id": utente["user_id"], "role": ruolo},
+            timeout=5,
+        )
+        messaggio = r.json().get("message") or errore(r)
+    except Exception as e:
+        messaggio = f"Error connecting to the server: {e}"
+    fine(messaggio)
 
 
 # il messaggio si mostra dopo il rerun, cosi' la lista e' gia' aggiornata
@@ -91,13 +120,15 @@ with pagina_admin(THIS_PAGE, CSS_PAGINA):
         if utenti is None:
             st.stop()
         in_attesa = [u for u in utenti if u["status"] == "pending"]
+        dt_utenti = carica_dt()
 
         contatori = [
             ("total", "Users", len(utenti)),
             ("active", "Active", sum(u["status"] == "active" for u in utenti)),
             ("pending", "Waiting for approval", len(in_attesa)),
+            ("admin", "Admins", sum(u.get("role") == "admin" for u in utenti)),
         ]
-        for colonna, (chiave, nome, valore) in zip(st.columns(3), contatori):
+        for colonna, (chiave, nome, valore) in zip(st.container(key="griglia_stat").columns(4), contatori):
             with colonna.container(key=f"card_stat_{chiave}"):
                 st.markdown(f"<div class='box-label'>{nome}</div><div class='stat-num'>{valore}</div>",
                             unsafe_allow_html=True)
@@ -109,7 +140,8 @@ with pagina_admin(THIS_PAGE, CSS_PAGINA):
                 st.markdown("<span class='muted'>No pending requests.</span>", unsafe_allow_html=True)
             for u in in_attesa:
                 with st.container(key=f"row_p_{u['user_id']}"):
-                    c_testo, c_ok, c_no = st.columns([6, 1, 1], vertical_alignment="center")
+                    c_testo, c_bottoni = st.columns([3, 1.4], vertical_alignment="center")
+                    c_ok, c_no = c_bottoni.container(key=f"bottoni_p_{u['user_id']}").columns(2)
                     c_testo.markdown(
                         f"<b>{u['name']}</b> <span class='muted'>{u['email']} · {u.get('organization') or '-'} · "
                         f"{u['created_at']}</span><div class='reason'>{u.get('reason') or ''}</div>",
@@ -138,14 +170,33 @@ with pagina_admin(THIS_PAGE, CSS_PAGINA):
 
             for u in scelti:
                 uid = u["user_id"]
+                admin = u.get("role") == "admin"
+                # DT dell'utente: nome con lo stato (running / stopped)
+                if dt_utenti is None:
+                    riga_dt = "Digital Twins: DT_factory not responding"
+                else:
+                    suoi = dt_utenti.get(uid, [])
+                    riga_dt = (f"{len(suoi)} DT: " + ", ".join(
+                        f"{dt.get('dt_name')} ({dt.get('status', '-')})" for dt in suoi)) if suoi else "No Digital Twins"
                 with st.container(key=f"row_u_{uid}"):
-                    c_testo, c_azione, c_del = st.columns([6, 1.2, 1], vertical_alignment="center")
+                    c_testo, c_bottoni = st.columns([3, 2], vertical_alignment="center")
                     c_testo.markdown(
                         f"<b>{u['name']}</b>{badge(u['status'], COLORI.get(u['status'], ''))}"
+                        f"{badge('admin', 'on') if admin else ''}"
                         f"<div class='reason'>{u['email']} · {u.get('organization') or '-'} · "
-                        f"{u['replicas']} DR · registered {u['created_at']}</div>",
+                        f"{u['replicas']} DR · registered {u['created_at']}</div>"
+                        f"<div class='dt-list'>{riga_dt}</div>",
                         unsafe_allow_html=True,
                     )
+                    c_ruolo, c_azione, c_del = c_bottoni.container(key=f"bottoni_{uid}").columns(3)
+                    # solo un utente attivo puo' diventare admin; vale dal suo prossimo login
+                    if admin:
+                        if c_ruolo.button("Remove admin", key=f"role_{uid}", use_container_width=True):
+                            cambia_ruolo(u, "user")
+                    elif c_ruolo.button("Make admin", key=f"role_{uid}", use_container_width=True,
+                                        disabled=u["status"] != "active",
+                                        help="The user gets the admin panel from their next login."):
+                        cambia_ruolo(u, "admin")
                     if u["status"] == "active":
                         if c_azione.button("Suspend", key=f"susp_{uid}", use_container_width=True):
                             cambia_stato(u, "suspended")

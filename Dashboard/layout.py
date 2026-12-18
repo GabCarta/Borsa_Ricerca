@@ -24,6 +24,8 @@ ACCENT = "#4F46E5"  # indaco, lo stesso primaryColor di .streamlit/config.toml
 BORDER = "#E5E7EB"  # bordi di card e menu
 # ogni quanto le pagine con dati che cambiano (stato dei DT, richieste, ...) si aggiornano da sole
 AGGIORNA = "15s"
+LARGHEZZA_MENU = "220px"  # larghezza fissa del menu a sinistra (su schermi stretti diventa una striscia in alto)
+ALTEZZA_BARRA = "52px"  # altezza della barra in alto: il menu occupa il resto dell'altezza dello schermo
 
 # menu delle pagine utente: (file, etichetta). None = riga con il titolo di una sezione
 MENU_UTENTE = [
@@ -47,12 +49,20 @@ MENU_UTENTE = [
 CSS = f"""
 <style>
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] {{display: none;}}
-header[data-testid="stHeader"] {{display: none;}}
-.block-container {{max-width: 100%; padding: 0 0 1rem 0;}}
+header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"] {{display: none;}}
+/* niente spazio vuoto in fondo: Streamlit di suo lascia un margine sotto l'ultimo elemento */
+.block-container {{max-width: 100%; padding: 0 !important;}}
+[data-testid="stMain"] {{padding-bottom: 0;}}
+[data-testid="stBottomBlockContainer"] {{display: none;}}
 
 /* barra superiore */
-.st-key-topbar {{margin-top: -1rem; background: #FFFFFF; border-bottom: 1px solid {BORDER}; padding: .6rem 1.6rem;
+.st-key-topbar {{margin-top: -1rem; margin-bottom: -1rem; background: #FFFFFF; border-bottom: 1px solid {BORDER}; padding: .6rem 1.6rem;
                  box-shadow: 0 1px 8px rgba(17, 24, 39, .04);}}
+/* le tre parti della barra restano su una riga anche sul telefono: marchio a sinistra, utente e Log out a destra */
+.st-key-topbar [data-testid="stHorizontalBlock"] {{flex-wrap: nowrap; gap: .6rem;}}
+.st-key-topbar [data-testid="stColumn"] {{flex: 0 0 auto !important; width: auto !important; min-width: 0 !important;}}
+.st-key-topbar [data-testid="stColumn"]:first-child {{flex: 1 1 auto !important;}}
+.st-key-logout_btn button p {{white-space: nowrap;}}
 .st-key-topbar .stMarkdown, .st-key-topbar .stMarkdown *,
 [class*="st-key-row_"] .stMarkdown, [class*="st-key-row_"] .stMarkdown * {{margin: 0 !important;}}
 .brand {{font-weight: 700; font-size: 1.15rem; color: #111827;}}
@@ -67,18 +77,35 @@ header[data-testid="stHeader"] {{display: none;}}
 .st-key-logout_btn button:focus:not(:active) {{border-color: {BORDER}; color: #374151;}}
 
 /* menu a sinistra: voci in riquadri, Logs e Profile in fondo */
-.st-key-nav {{min-height: calc(100vh - 70px); border-right: 1px solid {BORDER}; background: #F8F9FC;
-              padding: 1rem .9rem; justify-content: space-between;}}
+/* il menu occupa tutta l'altezza sotto la barra e scorre da solo se le voci non ci stanno,
+   cosi' la pagina non si allunga e in fondo non resta spazio vuoto */
+.st-key-nav {{position: sticky; top: 0; flex: 0 0 auto !important; height: calc(100dvh - {ALTEZZA_BARRA}); overflow-y: auto;
+              border-right: 1px solid {BORDER}; background: #F8F9FC; padding: .8rem .9rem;
+              justify-content: space-between; flex-wrap: nowrap;}}
+/* senza flex-shrink: 0 Streamlit schiaccia le voci per farle stare nell'altezza */
+.st-key-nav, [data-testid="stLayoutWrapper"]:has(> .st-key-nav), .st-key-nav [data-testid="stLayoutWrapper"],
+.st-key-nav [data-testid="stElementContainer"] {{flex-shrink: 0;}}
+.st-key-nav [data-testid="stVerticalBlock"] {{flex: 0 0 auto !important;}}
+/* Streamlit da' margini negativi a link e testi: qui li azzero, la distanza la decide solo il gap */
+.st-key-nav [data-testid="stElementContainer"], .st-key-nav [data-testid="stMarkdownContainer"] {{margin: 0 !important;}}
+.st-key-nav [data-testid="stVerticalBlock"] {{gap: .4rem;}}
+.st-key-nav hr {{margin: .4rem 0;}}
 .st-key-nav .stElementContainer, .st-key-nav [data-testid="stPageLink-NavLink"] {{width: 100% !important;}}
 .st-key-nav [data-testid="stPageLink"] a {{border: 1px solid {BORDER}; border-radius: 10px; background: #FFFFFF;
-                                           padding: .45rem .8rem;}}
+                                           padding: .35rem .8rem;}}
 .st-key-nav_active [data-testid="stPageLink"] a {{border: 1.5px solid {ACCENT}; background: #EEF2FF;}}
 .st-key-nav_active [data-testid="stPageLink"] a p {{font-weight: 600; color: {ACCENT};}}
 .nav-label {{color: #9CA3AF; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
-             padding: .7rem 0 .15rem .2rem;}}
+             padding: .5rem 0 0 .2rem;}}
+
+/* colonne della pagina: menu a larghezza fissa, il resto all'area centrale */
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-nav) {{gap: 0; flex-wrap: nowrap;}}
+[data-testid="stColumn"]:has(.st-key-nav) {{flex: 0 0 {LARGHEZZA_MENU} !important; width: {LARGHEZZA_MENU} !important;
+                                           min-width: {LARGHEZZA_MENU} !important;}}
+[data-testid="stColumn"]:has(.st-key-main) {{flex: 1 1 0 !important; width: auto !important; min-width: 0 !important;}}
 
 /* area centrale */
-.st-key-main {{padding: 1.2rem 2rem 0 1rem; max-width: 1100px;}}
+.st-key-main {{padding: 1.2rem 2rem 1.5rem 1.5rem; max-width: 1100px;}}
 .st-key-main h1 {{font-size: 1.6rem; padding: 0 0 .4rem 0;}}
 .st-key-main h3 {{font-size: 1.05rem; font-weight: 600; color: #1F2937;}}
 
@@ -109,6 +136,45 @@ header[data-testid="stHeader"] {{display: none;}}
 /* pulsante principale di una pagina, come "Create DR" */
 [class*="st-key-main_btn"] button {{background: {ACCENT}; border-color: {ACCENT}; color: white; font-weight: 600;}}
 [class*="st-key-main_btn"] button:hover {{filter: brightness(1.1); color: white; border-color: {ACCENT};}}
+
+/* se un pulsante e' stretto la scritta va su due righe invece di essere tagliata con "..." */
+.st-key-main button {{height: auto;}}
+.st-key-main button div, .st-key-main button p {{white-space: normal !important; overflow: visible !important;
+                                                 text-overflow: clip !important; word-break: normal !important;
+                                                 overflow-wrap: normal !important;}}
+
+/* gruppi di pulsanti o di riquadri (st.container(key="bottoni_...") o key="griglia_..." con st.columns dentro):
+   se lo spazio non basta vanno a capo invece di tagliare la scritta o di finire uno sotto l'altro */
+[class*="st-key-bottoni_"] [data-testid="stHorizontalBlock"],
+[class*="st-key-griglia_"] [data-testid="stHorizontalBlock"] {{flex-wrap: wrap; row-gap: .5rem;}}
+[class*="st-key-bottoni_"] [data-testid="stColumn"] {{flex: 1 1 7.5rem !important; min-width: 7.5rem !important;}}
+[class*="st-key-griglia_"] [data-testid="stColumn"] {{flex: 1 1 9rem !important; min-width: 9rem !important;}}
+
+/* ---------- schermi medi (tablet, finestre strette): menu piu' stretto ---------- */
+@media (max-width: 1024px) {{
+  [data-testid="stColumn"]:has(.st-key-nav) {{flex-basis: 180px !important; width: 180px !important; min-width: 180px !important;}}
+  .st-key-main {{padding: 1rem 1.2rem 1.2rem 1.2rem;}}
+  .st-key-topbar {{padding: .6rem 1rem;}}
+}}
+
+/* ---------- telefono: il menu diventa una striscia orizzontale sotto la barra ---------- */
+@media (max-width: 640px) {{
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-nav) {{flex-direction: column; flex-wrap: nowrap;}}
+  [data-testid="stColumn"]:has(.st-key-nav),
+  [data-testid="stColumn"]:has(.st-key-main) {{flex: 0 0 auto !important; width: 100% !important; min-width: 100% !important;}}
+  .st-key-nav {{position: static; height: auto; min-height: 0; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+                border-right: none; border-bottom: 1px solid {BORDER}; padding: .5rem .8rem;}}
+  .st-key-nav > div {{flex: 0 0 auto;}}
+  .st-key-nav [data-testid="stVerticalBlock"] {{flex-direction: row; flex-wrap: nowrap; gap: .4rem; width: max-content !important;}}
+  .st-key-nav .stElementContainer, .st-key-nav [data-testid="stPageLink-NavLink"],
+  .st-key-nav [data-testid="stLayoutWrapper"], .st-key-nav_active {{width: auto !important; flex: 0 0 auto;}}
+  .st-key-nav [data-testid="stPageLink"] a p {{white-space: nowrap;}}
+  .st-key-nav [data-testid="stElementContainer"]:has(.nav-label), .st-key-nav_fondo {{display: none !important;}}
+  .st-key-main {{padding: 1rem .9rem 1.2rem .9rem;}}
+  .st-key-main h1 {{font-size: 1.35rem;}}
+  .st-key-topbar {{padding: .5rem .9rem;}}
+  .user-name {{display: none;}}
+}}
 </style>
 """
 
@@ -133,6 +199,22 @@ def card(nome):
     return st.container(key=f"card_{nome}")
 
 
+def _barra(predefinito):
+    """Barra in alto: marchio a sinistra, nome utente e Log out a destra"""
+    nome_utente = st.session_state.get("user_name") or predefinito
+    with st.container(key="topbar"):
+        c_brand, c_user, c_logout = st.columns([6, 3, 1], vertical_alignment="center")
+        c_brand.markdown("<div class='brand'><span>◆</span> DT Platform</div>", unsafe_allow_html=True)
+        c_user.markdown(
+            f"<div class='user-box'><span class='user-name'>{nome_utente}</span>"
+            f"<span class='avatar'>{nome_utente[:1].upper()}</span></div>",
+            unsafe_allow_html=True,
+        )
+        if c_logout.button("Log out", key="logout_btn"):
+            esci()  # svuota la sessione e cancella il cookie del login
+            st.switch_page(HOME)
+
+
 def _menu(attiva):
     with st.container(key="nav"):
         # primo gruppo, in alto
@@ -146,8 +228,11 @@ def _menu(attiva):
                 else:
                     st.page_link(file, label=nome)
         # secondo gruppo, spinto in fondo dal CSS (justify-content: space-between)
-        with st.container():
+        with st.container(key="nav_fondo"):
             st.divider()
+            # un utente promosso admin passa da qui al pannello admin
+            if st.session_state.get("user_role") == "admin":
+                st.page_link(MENU_ADMIN[0][0], label="Admin panel")
             st.page_link(HOME, label="Logs", disabled=True)
             st.page_link(HOME, label="Profile", disabled=True)
 
@@ -157,18 +242,7 @@ def pagina_utente(attiva, css_extra=""):
     css_extra: regole CSS solo di quella pagina (graffe singole, non e' una f-string)"""
     st.markdown(CSS.replace("</style>", css_extra + "\n</style>"), unsafe_allow_html=True)
 
-    nome_utente = st.session_state.get("user_name") or "user"
-    with st.container(key="topbar"):
-        c_brand, c_user, c_logout = st.columns([8, 2, 0.9], vertical_alignment="center")
-        c_brand.markdown("<div class='brand'><span>◆</span> DT Platform</div>", unsafe_allow_html=True)
-        c_user.markdown(
-            f"<div class='user-box'>{nome_utente}<span class='avatar'>{nome_utente[:1].upper()}</span></div>",
-            unsafe_allow_html=True,
-        )
-        if c_logout.button("Log out", key="logout_btn"):
-            esci()  # svuota la sessione e cancella il cookie del login
-            st.switch_page(HOME)
-
+    _barra("user")
     col_nav, col_main = st.columns([1, 5], gap="small")
     with col_nav:
         _menu(attiva)
@@ -209,26 +283,18 @@ def pagina_admin(attiva, css_extra=""):
         st.switch_page("pages/1_My_DTs.py")
     st.markdown(CSS.replace("</style>", css_extra + "\n</style>"), unsafe_allow_html=True)
 
-    nome_utente = st.session_state.get("user_name") or "admin"
-    with st.container(key="topbar"):
-        c_brand, c_user, c_logout = st.columns([8, 2, 0.9], vertical_alignment="center")
-        c_brand.markdown("<div class='brand'><span>◆</span> DT Platform</div>", unsafe_allow_html=True)
-        c_user.markdown(
-            f"<div class='user-box'>{nome_utente}<span class='avatar'>{nome_utente[:1].upper()}</span></div>",
-            unsafe_allow_html=True,
-        )
-        if c_logout.button("Log out", key="logout_btn"):
-            esci()  # svuota la sessione e cancella il cookie del login
-            st.switch_page(HOME)
-
+    _barra("admin")
     col_nav, col_main = st.columns([1, 5], gap="small")
     with col_nav:
         with st.container(key="nav"):
             with st.container():
                 for file, nome in MENU_ADMIN:
                     _link(file, nome, attiva)
-            with st.container():
+            with st.container(key="nav_fondo"):
                 st.divider()
+                # un utente promosso admin ha anche i suoi DT: torna alle pagine utente da qui
+                if st.session_state.get("user_id") not in (None, "admin"):
+                    st.page_link("pages/1_My_DTs.py", label="My DTs (user area)")
                 for file, nome in MENU_ADMIN_FONDO:
                     _link(file, nome, attiva)
     return col_main.container(key="main")

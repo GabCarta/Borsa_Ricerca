@@ -76,7 +76,7 @@ with pagina_utente("pages/2_Service.py"):
                 st.write("**Parameters:** " + ", ".join(f"{k}={v}" for k, v in stato.get("params", {}).items())
                          + f", interval={stato.get('interval')}s")
                 b1, b2, b3, _ = st.columns([1, 1, 1, 3])
-                if b1.button("Start", disabled=stato.get("running")):
+                if b1.button("Start", disabled=bool(stato.get("running"))):
                     chiama("POST", "start")
                     st.rerun()
                 if b2.button("Stop", disabled=not stato.get("running")):

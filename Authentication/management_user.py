@@ -118,14 +118,16 @@ def login():
         if stato in ("rejected", "suspended"):
             return jsonify({"error": f"Your account has been {stato} by the administrator"}), 403
         user_id = str(user["_id"])  # da qui la factory ricava il namespace user-<id>
+        # un utente promosso con "Make admin" entra come admin, ma resta con il suo namespace e i suoi DT
+        ruolo = "admin" if user.get("role") == "admin" else "user"
         return (
             jsonify(
                 {
                     "message": "Access granted",
                     "name": user["name"],
-                    "role": "user",
+                    "role": ruolo,
                     "user_id": user_id,
-                    "token": create_token(user_id, email, user["name"], "user"),
+                    "token": create_token(user_id, email, user["name"], ruolo),
                 }
             ),
             200,
@@ -187,6 +189,7 @@ def get_user_replicas():
                     "device_id": doc.get("id"),
                     "name": doc.get("name"),
                     "collezione": doc.get("collection"),
+                    "description": doc.get("description", ""),
                     "key": doc.get("security_key"),
                     "parameters": doc.get("parameters", {}),
                 }
@@ -232,4 +235,14 @@ def me():
             return jsonify({"error": str(e)}), 500
         if not utente or utente.get("status", "active") != "active":
             return jsonify({"error": "User not active"}), 401
+    elif dati.get("user_id") != "admin":
+        # token di un admin promosso: controllo che lo sia ancora (se l'hanno tolto torna utente;
+        # la promozione invece vale dal login successivo, perche' serve un token nuovo per la factory)
+        try:
+            utente = get_db().User.find_one({"_id": ObjectId(dati["user_id"])})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        if not utente or utente.get("status", "active") != "active":
+            return jsonify({"error": "User not active"}), 401
+        dati["role"] = "admin" if utente.get("role") == "admin" else "user"
     return jsonify({k: dati.get(k) for k in ("user_id", "email", "name", "role")}), 200

@@ -58,7 +58,7 @@ with pagina_admin(THIS_PAGE, CSS_PAGINA):
             ("running", "Running", sum(d.get("state") == "running" for d in dts)),
             ("public", "Public", sum(d.get("visibility") == "public" for d in dts)),
         ]
-        for colonna, (chiave, nome, valore) in zip(st.columns(3), contatori):
+        for colonna, (chiave, nome, valore) in zip(st.container(key="griglia_stat").columns(3), contatori):
             with colonna.container(key=f"card_stat_{chiave}"):
                 st.markdown(f"<div class='box-label'>{nome}</div><div class='stat-num'>{valore}</div>",
                             unsafe_allow_html=True)
@@ -83,7 +83,8 @@ with pagina_admin(THIS_PAGE, CSS_PAGINA):
                 dt_id = dt["dt_id"]
                 stato = dt.get("state", "unknown")
                 with st.container(key=f"row_{dt_id}"):
-                    c_testo, c_avvio, c_del = st.columns([6, 1, 1], vertical_alignment="center")
+                    c_testo, c_bottoni = st.columns([3, 1.4], vertical_alignment="center")
+                    c_avvio, c_del = c_bottoni.container(key=f"bottoni_{dt['dt_id']}").columns(2)
                     c_testo.markdown(
                         f"<b>{dt.get('dt_name')}</b>{badge(stato, COLORI.get(stato, ''))}"
                         f"{badge(dt.get('visibility', 'private'), 'on' if dt.get('visibility') == 'public' else '')}"

@@ -2,10 +2,9 @@
 
 import streamlit as st
 import requests
-from indirizzi import AUTH_URL, DR_REG_URL
+from indirizzi import AUTH_URL
 from layout import pagina_utente
-import uuid
-import os
+from repliche import registra_dr
 
 st.set_page_config(
     page_title="New Digital Replica", layout="wide", initial_sidebar_state="collapsed"
@@ -14,10 +13,6 @@ st.set_page_config(
 # login management
 if "logged_in" not in st.session_state or not st.session_state["logged_in"]:
     st.switch_page("welcome_page.py")
-
-
-MQTT_BROKER = "broker.mqttdashboard.com"
-MQTT_PORT = 1883
 
 
 # CSS solo di questa pagina: barra, menu e card stanno in layout.py
@@ -40,10 +35,6 @@ def load_parameters():
     except Exception as e:
         st.error(f"Error connecting to the server: {e}")
     return {}
-
-
-def nome_pulito(nome):
-    return nome.strip().replace(" ", "_")
 
 
 # function to require new parameter at Admin
@@ -152,53 +143,13 @@ if create:
         st.toast("Select at least one parameter.")
     else:
         with st.spinner("Creating the Digital Replica."):
-            dr_id = f"dr_{uuid.uuid4().hex[:8]}"  # generate a unique DR ID
-            # collection e topic ricavati dal nome della DR
-            col_name = nome_pulito(dr_name)
-            topic = f"topic_{col_name}"
-
-            # prepare payload to save into database
-            valori_ammessi = {}
-            for param in parametri_selezionati:
-                valori_ammessi[param] = diz[param]["type"]
-
-            payload_registrazione = {
-                "Profile": {
-                    "id": dr_id,
-                    "name": dr_name.strip(),
-                    "description": description.strip(),
-                    "owner": st.session_state["user_email"],
-                },
-                "collections": {
-                    col_name: {
-                        "db_collection_name": col_name,
-                        "required_fields": {"id": "string"},
-                        "allowed_id": [col_name],
-                        "allowed_values": valori_ammessi,
-                    }
-                },
-                "brokers": {
-                    "mqtt": {
-                        "broker_address": MQTT_BROKER,
-                        "port": MQTT_PORT,
-                        "topic_subscribe": topic,
-                    }
-                },
-                "database": {
-                    "host": "mio-mongo",
-                    "port": 27017,
-                    "db_name": "Digital_Replica",
-                },
-            }
-
-            API_URL = f"{DR_REG_URL}/api/registration"  # dr-registration, fuori dal cluster
-            try:
-                risposta = requests.post(API_URL, json=payload_registrazione)
-                if risposta.status_code == 200:
-                    show_key(dr_name.strip(), risposta.json().get("key"))
-                elif risposta.status_code == 409:
-                    st.toast("A Digital Replica with this name already exists.")
-                else:
-                    st.toast(f"Registration failed ({risposta.status_code})")
-            except Exception as e:
-                st.toast(f"Error connecting to the registration server: {e}")
+            # tipi ammessi dei parametri scelti, presi dalla parameter list
+            valori_ammessi = {param: diz[param]["type"] for param in parametri_selezionati}
+            # registrazione su dr-registration (fuori dal cluster), stessa funzione della copia in Create DT
+            dr_id, chiave, errore = registra_dr(
+                dr_name, description, valori_ammessi, st.session_state["user_email"]
+            )
+            if errore:
+                st.toast(errore)
+            else:
+                show_key(dr_name.strip(), chiave)

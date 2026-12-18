@@ -5,8 +5,9 @@ import streamlit as st
 st.set_page_config(page_title="Create DT", layout="wide", initial_sidebar_state="collapsed")
 
 import requests
-from indirizzi import AUTH_URL, errore, factory, nome_input
+from indirizzi import AUTH_URL, errore, factory, nome_input, user_dts
 from layout import card, etichetta, intro, pagina_utente
+from repliche import copia_dr, dt_per_dr, nome_copia
 
 if "logged_in" not in st.session_state or not st.session_state["logged_in"]:
     st.switch_page("welcome_page.py")
@@ -20,6 +21,10 @@ with pagina_utente("pages/1_Create_DT.py"):
 
     if "servizi_dt" not in st.session_state:
         st.session_state["servizi_dt"] = []  # istanze di servizio aggiunte al DT
+    if "copie_dr" not in st.session_state:
+        # copie di DR gia' create per questo DT {id originale: copia}: se la creazione del DT
+        # fallisce e si riprova, si riusa la stessa copia invece di farne un'altra
+        st.session_state["copie_dr"] = {}
 
     st.title("Assemble a New Digital Twin")
     intro(
@@ -35,6 +40,12 @@ with pagina_utente("pages/1_Create_DT.py"):
                 replicas = r.json().get("replicas", [])
         except Exception:
             st.error("Error connecting to the central database.")
+
+    # DT dell'utente: servono per sapere quali DR sono gia' usate e in quale DT
+    try:
+        usate = dt_per_dr(user_dts())
+    except Exception:
+        usate = {}
 
     # catalogo dei servizi predefiniti, con i parametri che si possono impostare
     try:
@@ -68,17 +79,54 @@ with pagina_utente("pages/1_Create_DT.py"):
             # senza DR si puo' comunque creare un DT con soli servizi senza input
             st.info("You have no Digital Replicas yet: you can still add services that don't need DR data.")
 
-        opzioni_dr = {
-            f" {rep.get('name') or rep.get('collezione')} (ID: {rep.get('device_id')})": rep
-            for rep in replicas
-        }
-        scelte_dr = st.multiselect("Select from your library:", list(opzioni_dr.keys()))
+        # le DR gia' usate compaiono con il nome del DT; se scelte, si decide se condividerle
+        # (stessa chiave e stesso topic MQTT) o crearne una copia per questo DT
+        def etichetta_dr(rep):
+            testo = f"{rep.get('name') or rep.get('collezione')} (ID: {rep.get('device_id')})"
+            if rep.get("device_id") in usate:
+                testo += f" · already in DT {', '.join(usate[rep['device_id']])} · create a copy"
+            return testo
+
+        # prima le DR libere, poi quelle gia' usate
+        ordinate = sorted(replicas, key=lambda rep: rep.get("device_id") in usate)
+        opzioni_dr = {etichetta_dr(rep): rep for rep in ordinate}
+        scelte_dr = st.multiselect(
+            "Select from your library:",
+            list(opzioni_dr.keys()),
+            help="A DR already used in another DT can be shared (same key and MQTT topic) "
+                 "or copied (same parameters, new ID, key, collection and topic).",
+        )
         dr_selezionate = [opzioni_dr[nome] for nome in scelte_dr]
+
+        nomi_esistenti = [rep.get("name") for rep in replicas] + [rep.get("collezione") for rep in replicas]
+        gia_usate = [dr for dr in dr_selezionate if dr.get("device_id") in usate]
+        nomi_copia = {}  # {id originale: nome della copia}, solo per le DR da copiare
+        for dr in gia_usate:
+            dr_id = dr["device_id"]
+            copia = st.session_state["copie_dr"].get(dr_id)
+            nome = copia["name"] if copia else nome_copia(dr.get("name") or "dr", nomi_esistenti)
+            with st.container(key=f"card_uso_{dr_id}"):
+                st.markdown(f"**{dr.get('name')}** is already in DT {', '.join(usate[dr_id])}")
+                scelta = st.radio(
+                    f"How to use {dr.get('name')}",
+                    [f"Create a copy ({nome})", "Use the same DR"],
+                    key=f"uso_{dr_id}",
+                    horizontal=True,
+                    label_visibility="collapsed",
+                )
+                if scelta.startswith("Create"):
+                    st.caption("Separate device: the copy has its own key (in *DR keys*) and its own MQTT topic.")
+                    nomi_esistenti.append(nome)
+                    nomi_copia[dr_id] = nome
+                else:
+                    st.caption("Same device in more DTs: each DT stores its own data, but the key and the "
+                               "MQTT topic are shared, so a command sent with Set Data reaches every DT.")
+        da_copiare = [dr for dr in gia_usate if dr["device_id"] in nomi_copia]
 
         # porta assegnata in automatico dalla factory, nell'ordine di scelta
         for i, dr in enumerate(dr_selezionate):
             porta = 5000 if i == 0 else 5001 + i
-            st.caption(f"{dr.get('name')} -> port {porta}")
+            st.caption(f"{nomi_copia.get(dr.get('device_id'), dr.get('name'))} -> port {porta}")
 
         if st.button("If you don't find the DR you're looking for, create a new one..."):
             st.switch_page("pages/1_Registration.py")
@@ -270,6 +318,35 @@ with pagina_utente("pages/1_Create_DT.py"):
         elif any(len(s["inputs"]) < catalogo.get(s["service_id"], {}).get("min_inputs", 0) for s in servizi):
             st.warning("A service has lost its inputs: add them again or remove it.")
         else:
+            # DR gia' usate in un altro DT: prima creo le copie, poi il DT usa le copie
+            nuovi_id = {}
+            errore_copia = None
+            nomi_esistenti = [rep.get("name") for rep in replicas] + [rep.get("collezione") for rep in replicas]
+            for dr in da_copiare:
+                copia = st.session_state["copie_dr"].get(dr["device_id"])
+                if copia and copia["device_id"] in usate:
+                    copia = None  # la copia e' finita in un altro DT nel frattempo: ne serve una nuova
+                if not copia:
+                    with st.spinner(f"Creating a copy of {dr.get('name')}..."):
+                        copia, errore_copia = copia_dr(dr, nomi_esistenti, user_email)
+                    if errore_copia:
+                        break
+                    st.session_state["copie_dr"][dr["device_id"]] = copia
+                nomi_esistenti.append(copia["name"])
+                nuovi_id[dr["device_id"]] = copia["device_id"]
+            if errore_copia:
+                st.error(f"Copy of the DR not created: {errore_copia}")
+                st.stop()
+
+            # gli input dei servizi che leggevano la DR originale ora leggono la copia
+            servizi = [
+                dict(s, inputs=[
+                    dict(x, dr_id=nuovi_id[x["dr_id"]])
+                    if x.get("source") != "public" and x.get("dr_id") in nuovi_id else x
+                    for x in s["inputs"]
+                ])
+                for s in servizi
+            ]
             # l'utente lo ricava la factory dal token del login
             payload_dt = {
                 "dt_name": nome_dt.strip(),
@@ -277,7 +354,7 @@ with pagina_utente("pages/1_Create_DT.py"):
                 "category": categoria,
                 "location": posizione,
                 "visibility": visibilita,
-                "drs": [{"dr_id": dr.get("device_id")} for dr in dr_selezionate],
+                "drs": [{"dr_id": nuovi_id.get(dr.get("device_id"), dr.get("device_id"))} for dr in dr_selezionate],
                 "services": servizi,
             }
 
@@ -289,6 +366,14 @@ with pagina_utente("pages/1_Create_DT.py"):
                     if res_create.status_code == 201:
                         st.success("Build and save successful!")
                         st.session_state["servizi_dt"] = []
+                        copie = st.session_state.pop("copie_dr", {})
+                        if copie:
+                            # messaggio mostrato in My DTs
+                            st.session_state["msg_my_dts"] = (
+                                "Copies created for this DT: "
+                                + ", ".join(c["name"] for c in copie.values())
+                                + ". Their keys are in DR keys."
+                            )
                         cambio_pagina_autorizzato = True
                     else:
                         st.error(f"Error while creating the DT: {errore(res_create)}")

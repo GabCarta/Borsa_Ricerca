@@ -30,7 +30,7 @@ def statistic():
     email = request.args.get("email")
     if not email:
         return jsonify({"error": "email missing"}), 400
-    if email != os.environ.get("ADMIN_EMAIL"):
+    if not is_admin_email(email):
         return jsonify({"error": "Only the admin can see the statistic"}), 403
     try:
         db = get_db()
@@ -104,7 +104,7 @@ def get_parameter_requests():
     email = request.args.get("email")
     if not email:
         return jsonify({"error": "email missing"}), 400
-    if email != os.environ.get("ADMIN_EMAIL"):
+    if not is_admin_email(email):
         return jsonify({"error": "Only the admin can see the requests"}), 403
     try:
         db = get_db()
@@ -123,7 +123,7 @@ def review_parameter_request():
     data = request.get_json()
     if not data:
         return jsonify({"error": "No data provided"}), 400
-    if data.get("email") != os.environ.get("ADMIN_EMAIL"):
+    if not is_admin_email(data.get("email")):
         return jsonify({"error": "Only the admin can review requests"}), 403
     decision = data.get("decision")
     if decision not in ["accepted", "rejected"]:
@@ -160,10 +160,16 @@ def review_parameter_request():
 # ---------------- pagine admin: Users e DR parameters ----------------
 
 STATI_UTENTE = ("active", "pending", "rejected", "suspended")
+RUOLI = ("user", "admin")
 
 
+# admin = quello del .env (ADMIN_EMAIL) oppure un utente attivo promosso con "Make admin"
 def is_admin_email(email):
-    return bool(email) and email == os.environ.get("ADMIN_EMAIL")
+    if not email:
+        return False
+    if email == os.environ.get("ADMIN_EMAIL"):
+        return True
+    return get_db().User.find_one({"email": email, "role": "admin", "status": {"$in": ["active", None]}}) is not None
 
 
 # email dell'admin: nella query (GET/DELETE) oppure nel JSON (POST/PUT)
@@ -190,6 +196,7 @@ def admin_users():
                     "organization": doc.get("organization"),
                     "reason": doc.get("reason_to_access"),
                     "status": doc.get("status", "active"),
+                    "role": doc.get("role", "user"),
                     "created_at": doc["_id"].generation_time.strftime("%Y-%m-%d %H:%M"),
                     "replicas": dr_db.registered_devices.count_documents({"owner": doc.get("email")}),
                 }
@@ -215,6 +222,32 @@ def admin_review_user():
         if risultato.matched_count == 0:
             return jsonify({"error": "User not found"}), 404
         return jsonify({"message": f"User {stato}"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# l'admin rende admin un utente (role "admin") o lo riporta utente normale (role "user").
+# Il nuovo ruolo vale dal prossimo login dell'utente.
+@app.route("/admin/set_role", methods=["POST"])
+def admin_set_role():
+    data = request.get_json(silent=True) or {}
+    if not is_admin_email(data.get("email")):
+        return jsonify({"error": "Only the admin can change roles"}), 403
+    ruolo = data.get("role")
+    if ruolo not in RUOLI:
+        return jsonify({"error": "role must be one of " + ", ".join(RUOLI)}), 400
+    try:
+        db = get_db()
+        utente = db.User.find_one({"_id": ObjectId(data.get("user_id"))})
+        if not utente:
+            return jsonify({"error": "User not found"}), 404
+        if utente.get("email") == data.get("email"):
+            return jsonify({"error": "You can't change your own role"}), 400
+        if ruolo == "admin" and utente.get("status", "active") != "active":
+            return jsonify({"error": "Only an active user can become admin"}), 400
+        db.User.update_one({"_id": utente["_id"]}, {"$set": {"role": ruolo}})
+        nome = utente.get("name") or utente.get("email")
+        return jsonify({"message": f"{nome} is now {'an admin' if ruolo == 'admin' else 'a normal user'}"}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

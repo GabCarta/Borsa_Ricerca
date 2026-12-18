@@ -34,6 +34,11 @@ with pagina_utente("pages/1_My_DTs.py"):
     if c_nuovo.button("New Digital Twin", key="main_btn_new", use_container_width=True):
         st.switch_page("pages/1_Create_DT.py")
 
+    # messaggio lasciato da Create DT (es. copie di DR create)
+    messaggio = st.session_state.pop("msg_my_dts", None)
+    if messaggio:
+        st.success(messaggio)
+
     # si ridisegna da solo ogni AGGIORNA secondi, senza ricaricare la pagina
     @st.fragment(run_every=AGGIORNA)
     def aggiorna():
@@ -95,7 +100,7 @@ with pagina_utente("pages/1_My_DTs.py"):
                         ingressi = ", ".join(nome_input(x) for x in srv.get("inputs", []))
                         st.write(f"- {srv.get('name')} (`{srv.get('instance_id')}`, {srv.get('service_id')}) on {ingressi or 'no inputs'}")
 
-                b1, b2, b3, b4, b5 = st.columns(5)
+                b1, b2, b3, b4, b5 = st.container(key=f"bottoni_{dt['dt_id']}").columns(5)
                 if stato == "stopped":
                     if b1.button("Start", key=f"start_{dt['dt_id']}", use_container_width=True):
                         azione("POST", f"/api/dt/{dt['dt_id']}/start", "Digital Twin started")
@@ -117,7 +122,11 @@ with pagina_utente("pages/1_My_DTs.py"):
                         "Digital Twin is now " + ("private" if pubblico else "public"),
                         json={"visibility": "private" if pubblico else "public"},
                     )
-                if b4.button("Management DT", key=f"main_btn_gestione_{dt['dt_id']}", use_container_width=True):
+                # apre le pagine Test DT (Send / Set / Get Data) con questo DT e la sua prima DR gia' scelti
+                if b4.button("Management DT", key=f"main_btn_gestione_{dt['dt_id']}", use_container_width=True,
+                             disabled=not drs,
+                             help="Send, set and read the data of the DRs of this DT" if drs
+                             else "This DT has no Digital Replicas to test"):
                     st.session_state["dt_attivo"] = dt
                     st.session_state["dr_attiva"] = drs[0].get("dr_id") if drs else None
                     st.switch_page("pages/3_Send_Data.py")

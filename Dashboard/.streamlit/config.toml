@@ -1,4 +1,6 @@
-# tema della dashboard: vale per tutte le pagine
+# tema della dashboard: vale per tutte le pagine. Sempre chiaro: base = "light" blocca il tema
+# (lo stesso valore e' passato anche da riga di comando in gestione/avvia.sh e nel Dockerfile,
+# cosi' resta chiaro anche se questa cartella nascosta non viene copiata)
 # (streamlit lo legge da Dashboard/.streamlit/config.toml, quindi va lanciato dalla cartella Dashboard)
 [theme]
 base = "light"

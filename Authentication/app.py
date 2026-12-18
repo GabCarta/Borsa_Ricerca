@@ -8,6 +8,7 @@ from management_admin import (
     admin_users,
     admin_review_user,
     admin_delete_user,
+    admin_set_role,
     admin_parameters,
     admin_add_parameter,
     admin_edit_parameter,
@@ -38,6 +39,7 @@ app.add_url_rule("/api/upload_parameters", view_func=upload_parameters, methods=
 app.add_url_rule("/api/admin/users", view_func=admin_users, methods=["GET"])
 app.add_url_rule("/api/admin/review_user", view_func=admin_review_user, methods=["POST"])
 app.add_url_rule("/api/admin/users/<user_id>", view_func=admin_delete_user, methods=["DELETE"])
+app.add_url_rule("/api/admin/set_role", view_func=admin_set_role, methods=["POST"])
 app.add_url_rule("/api/admin/parameters", view_func=admin_parameters, methods=["GET"])
 app.add_url_rule("/api/admin/parameters", view_func=admin_add_parameter, methods=["POST"])
 app.add_url_rule("/api/admin/parameters/<name>", view_func=admin_edit_parameter, methods=["PUT"])

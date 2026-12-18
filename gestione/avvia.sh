@@ -43,6 +43,6 @@ DATABASE_URL=mongodb://localhost:27018 KUBECONFIG="$GESTIONE/kubeconfig/dt-facto
   avvia dt-factory DT_factory .venv/bin/python app.py
 
 AUTH_URL=http://localhost:5005 FACTORY_URL=http://localhost:5003 DR_REG_URL=http://localhost:5000 \
-  avvia dashboard Dashboard .venv/bin/streamlit run app.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true --server.runOnSave=true
+  avvia dashboard Dashboard .venv/bin/streamlit run app.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true --server.runOnSave=true --theme.base=light --theme.primaryColor=#4F46E5
 
 echo "Dashboard: http://$VM_IP:8501"

@@ -67,13 +67,20 @@ def choose_dt_dr(colonne=None):
         st.warning("Your Digital Replicas are not in any Digital Twin yet: create a DT first.")
         st.stop()
     c1, c2 = colonne or st.columns(2)
+    # DT e DR scelti l'ultima volta (o con "Management DT" in My DTs): restano uguali
+    # passando da Send Data a Set Data e Get Data
     opzioni_dt = {f"{dt['dt_name']} ({dt['dt_id']})": dt for dt in dts}
     attivo = st.session_state.get("dt_attivo") or {}
     nomi = list(opzioni_dt.keys())
     indice = next((i for i, n in enumerate(nomi) if opzioni_dt[n]["dt_id"] == attivo.get("dt_id")), 0)
     dt = opzioni_dt[c1.selectbox("Digital Twin", nomi, index=indice)]
     opzioni_dr = {f"{d.get('dr_name')} ({d['dr_id']})": d for d in dt["drs"]}
-    dr = opzioni_dr[c2.selectbox("Digital Replica", list(opzioni_dr.keys()))]
+    nomi_dr = list(opzioni_dr.keys())
+    indice_dr = next((i for i, n in enumerate(nomi_dr)
+                      if opzioni_dr[n]["dr_id"] == st.session_state.get("dr_attiva")), 0)
+    dr = opzioni_dr[c2.selectbox("Digital Replica", nomi_dr, index=indice_dr)]
+    st.session_state["dt_attivo"] = dt
+    st.session_state["dr_attiva"] = dr["dr_id"]
     if dt.get("status") == "stopped":
         st.info("This Digital Twin is stopped: start it from My DTs.")
     return dt, dr
