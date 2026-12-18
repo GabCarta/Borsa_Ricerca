@@ -10,6 +10,9 @@ from auth_token import create_token
 
 app = Flask(__name__)
 
+# USER_APPROVAL=0 nel .env: i nuovi utenti entrano subito, senza approvazione dell'admin
+APPROVAZIONE = os.environ.get("USER_APPROVAL", "1") != "0"
+
 
 # Funzione usata per instaurare la connessione con il database
 def get_db():
@@ -61,6 +64,8 @@ def register_user():
             "organization": organization,
             "password": password,
             "reason_to_access": reason_to_access,
+            # con l'approvazione attiva l'utente entra solo dopo l'ok dell'admin (pagina Users)
+            "status": "pending" if APPROVAZIONE else "active",
         }
 
         db.User.insert_one(user)
@@ -106,6 +111,12 @@ def login():
         user = db.User.find_one({"email": email})
         if not user or user["password"] != password:
             return jsonify({"error": "Email or password incorrect"}), 401
+        # gli utenti registrati prima dell'approvazione non hanno status: sono attivi
+        stato = user.get("status", "active")
+        if stato == "pending":
+            return jsonify({"error": "Your account is waiting for the administrator's approval"}), 403
+        if stato in ("rejected", "suspended"):
+            return jsonify({"error": f"Your account has been {stato} by the administrator"}), 403
         user_id = str(user["_id"])  # da qui la factory ricava il namespace user-<id>
         return (
             jsonify(
@@ -202,3 +213,23 @@ def get_services():
         return jsonify({"services": services}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# chi e' l'utente del token: serve alla Dashboard per rientrare dopo un F5 (cookie del login)
+def me():
+    from auth_token import read_token
+    from bson import ObjectId
+
+    intestazione = request.headers.get("Authorization", "")
+    dati = read_token(intestazione.removeprefix("Bearer ").strip())
+    if not dati:
+        return jsonify({"error": "Invalid or expired token"}), 401
+    if dati.get("role") != "admin":
+        # un utente sospeso o cancellato non rientra, anche con un token ancora valido
+        try:
+            utente = get_db().User.find_one({"_id": ObjectId(dati["user_id"])})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        if not utente or utente.get("status", "active") != "active":
+            return jsonify({"error": "User not active"}), 401
+    return jsonify({k: dati.get(k) for k in ("user_id", "email", "name", "role")}), 200

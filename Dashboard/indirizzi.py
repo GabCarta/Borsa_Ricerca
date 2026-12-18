@@ -39,6 +39,15 @@ def user_dts(state=False):
     return r.json().get("dts", [])
 
 
+# nome leggibile di un input di un servizio: parametro di una DR del DT
+# o di una DR di un DT pubblico (letta via HTTP o MQTT)
+def nome_input(x, nomi_dr=None):
+    if x.get("source") == "public":
+        return (f"{x.get('dt_name')} / {x.get('dr_name')} / {x.get('parameter')} "
+                f"(public, {str(x.get('protocol', 'http')).upper()})")
+    return f"{(nomi_dr or {}).get(x.get('dr_id'), x.get('dr_id'))}.{x.get('parameter')}"
+
+
 def errore(r):
     try:
         return r.json().get("error") or r.text

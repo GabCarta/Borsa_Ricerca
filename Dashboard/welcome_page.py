@@ -148,7 +148,7 @@ def signup_dialog():
             try:
                 risposta = requests.post(f"{AUTH_URL}/api/register_user", json=payload)
                 if risposta.status_code == 201:
-                    st.success("Request sent! You can now log in.")
+                    st.success("Request sent! You can log in as soon as an administrator approves it.")
                 else:
                     st.error(risposta.json().get("error", "Error during registration"))
             except Exception as e:

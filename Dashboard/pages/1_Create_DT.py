@@ -1,216 +1,299 @@
+"""Pagina Create DT: dettagli, scelta delle DR e dei servizi, poi creazione del DT sul cluster"""
+
 import streamlit as st
+
+st.set_page_config(page_title="Create DT", layout="wide", initial_sidebar_state="collapsed")
+
 import requests
-from indirizzi import AUTH_URL, errore, factory
-import os
-
-
+from indirizzi import AUTH_URL, errore, factory, nome_input
+from layout import card, etichetta, intro, pagina_utente
 
 if "logged_in" not in st.session_state or not st.session_state["logged_in"]:
     st.switch_page("welcome_page.py")
 
-st.markdown(
-    """<style>[data-testid="stSidebarNav"] {display: none;}</style>""",
-    unsafe_allow_html=True,
-)
-
-st.sidebar.markdown("###  DT  Management")
-st.sidebar.page_link("welcome_page.py", label="Home")
-st.sidebar.page_link("pages/1_My_DTs.py", label="My DTs")
-st.sidebar.page_link("pages/5_Public_DTs.py", label="Public DTs")
-st.sidebar.page_link("pages/1_Create_DT.py", label="Create DT")
-st.sidebar.page_link("pages/3_Ricerca_DR_associate.py", label="Ricerca DR associate")
-st.sidebar.page_link("pages/4_Gestione_Chiavi.py", label="Gestione Chiavi")
-st.sidebar.divider()
-st.sidebar.markdown("###  Test DT")
-st.sidebar.page_link("pages/2_Service.py", label="Service")
-st.sidebar.page_link("pages/4_Get_Data.py", label="Get Data")
-st.sidebar.page_link("pages/3_Send_Data.py", label="Send Data(HTTP)")
-st.sidebar.page_link("pages/2_Set_Data.py", label="Set Data(MQTT)")
-
-
-st.sidebar.divider()
-st.sidebar.success(f" Hello, {st.session_state['user_name']}")
-if st.sidebar.button("Logout"):
-    st.session_state["logged_in"] = False
-    st.switch_page("welcome_page.py")
-
 user_email = st.session_state["user_email"]
 
-# categorie dei DT: per ora fisse, poi le gestira' l'admin
-CATEGORIE = ["Home", "Building", "Industry", "Agriculture", "Energy", "Environment", "Health", "Other"]
-TIPI_NUMERICI = ("float", "int")
+with pagina_utente("pages/1_Create_DT.py"):
+    # categorie dei DT: per ora fisse, poi le gestira' l'admin
+    CATEGORIE = ["Home", "Building", "Industry", "Agriculture", "Energy", "Environment", "Health", "Other"]
+    TIPI_NUMERICI = ("float", "int")
 
-if "servizi_dt" not in st.session_state:
-    st.session_state["servizi_dt"] = []  # istanze di servizio aggiunte al DT
+    if "servizi_dt" not in st.session_state:
+        st.session_state["servizi_dt"] = []  # istanze di servizio aggiunte al DT
 
-st.title(" Assemble a New Digital Twin")
-st.markdown(
-    "Fill in the details, choose the **Digital Replicas** and add the **Services**, "
-    "each one with its inputs and parameters."
-)
+    st.title("Assemble a New Digital Twin")
+    intro(
+        "Fill in the details, choose the <b>Digital Replicas</b> and add the <b>Services</b>, "
+        "each one with its inputs and parameters."
+    )
 
-replicas = []
-with st.spinner("Loading available DRs..."):
+    replicas = []
+    with st.spinner("Loading available DRs..."):
+        try:
+            r = requests.get(f"{AUTH_URL}/api/user_replicas?email={user_email}")
+            if r.status_code == 200:
+                replicas = r.json().get("replicas", [])
+        except Exception:
+            st.error("Error connecting to the central database.")
+
+    # catalogo dei servizi predefiniti, con i parametri che si possono impostare
     try:
-        r = requests.get(f"{AUTH_URL}/api/user_replicas?email={user_email}")
-        if r.status_code == 200:
-            replicas = r.json().get("replicas", [])
-    except Exception:
-        st.error("Error connecting to the central database.")
-
-# catalogo dei servizi predefiniti, con i parametri che si possono impostare
-try:
-    r = factory("GET", "/api/service_catalog")
-    catalogo = r.json().get("services", {}) if r.status_code == 200 else {}
-except Exception as e:
-    st.error(f"Error connecting to DT_factory: {e}")
-    st.stop()
-
-with st.container(border=True):
-    st.subheader("1. Details")
-    c1, c2 = st.columns(2)
-    nome_dt = c1.text_input(
-        "Name", placeholder="e.g., Hydraulic Pump - Section A"
-    )
-    categoria = c2.selectbox("Category", CATEGORIE)
-    descrizione = st.text_input("Description (optional)")
-    c3, c4 = st.columns(2)
-    posizione = c3.text_input("Location (optional)", placeholder="e.g., Cagliari, building B")
-    visibilita = c4.radio("Visibility", ["private", "public"], horizontal=True)
-    st.caption(
-        f"Owner: {st.session_state.get('user_name')} ({user_email}). "
-        "The creation date is set by the platform."
-    )
-
-with st.container(border=True):
-    st.subheader("2. Choose one or more Digital Replicas (DR)")
-
-    if not replicas:
-        st.warning("Your inventory is empty. You have no available Digital Replicas.")
-        if st.button("Go to create a Digital Replica", type="primary"):
-            st.switch_page("pages/1_Registration.py")
+        r = factory("GET", "/api/service_catalog")
+        catalogo = r.json().get("services", {}) if r.status_code == 200 else {}
+    except Exception as e:
+        st.error(f"Error connecting to DT_factory: {e}")
         st.stop()
 
-    opzioni_dr = {
-        f" {rep.get('name') or rep.get('collezione')} (ID: {rep.get('device_id')})": rep
-        for rep in replicas
-    }
-    scelte_dr = st.multiselect("Select from your library:", list(opzioni_dr.keys()))
-    dr_selezionate = [opzioni_dr[nome] for nome in scelte_dr]
-
-    # porta assegnata in automatico dalla factory, nell'ordine di scelta
-    for i, dr in enumerate(dr_selezionate):
-        porta = 5000 if i == 0 else 5001 + i
-        st.caption(f"{dr.get('name')} -> port {porta}")
-
-    if st.button("If you don't find the DR you're looking for, create a new one..."):
-        st.switch_page("pages/1_Registration.py")
-
-# input possibili: i parametri numerici delle DR scelte
-input_possibili = {
-    f"{dr.get('name')} / {par}": {"dr_id": dr.get("device_id"), "parameter": par}
-    for dr in dr_selezionate
-    for par, tipo in (dr.get("parameters") or {}).items()
-    if tipo in TIPI_NUMERICI
-}
-# tolgo dai servizi gli input di DR non piu' scelte
-for srv in st.session_state["servizi_dt"]:
-    srv["inputs"] = [x for x in srv["inputs"] if x in input_possibili.values()]
-
-
-@st.dialog("Add service")
-def add_service(service_id):
-    voce = catalogo[service_id]
-    st.caption(voce.get("description", ""))
-    nome = st.text_input("Name in the DT", value=voce["name"])
-    st.markdown("**Input data** (parameters of the DRs of this DT)")
-    scelti = st.multiselect("Selected inputs", list(input_possibili.keys()))
-    st.markdown("**Service parameters**")
-    params = {}
-    for p in voce["params"]:
-        if p["type"] == "int":
-            params[p["name"]] = int(st.number_input(
-                p["label"], value=int(p["default"]), min_value=int(p.get("min", 0)), step=1))
-        else:
-            params[p["name"]] = st.number_input(p["label"], value=float(p["default"]))
-    if st.button("Add", type="primary"):
-        if len(scelti) < voce.get("min_inputs", 0):
-            st.warning(f"Choose at least {voce['min_inputs']} input.")
-            return
-        st.session_state["servizi_dt"].append(
-            {
-                "service_id": service_id,
-                "name": nome.strip() or voce["name"],
-                "inputs": [input_possibili[x] for x in scelti],
-                "params": params,
-            }
+    with card("details"):
+        etichetta("1 · Details")
+        c1, c2 = st.columns(2)
+        nome_dt = c1.text_input(
+            "Name", placeholder="e.g., Hydraulic Pump - Section A"
         )
-        st.rerun()
+        categoria = c2.selectbox("Category", CATEGORIE)
+        descrizione = st.text_input("Description (optional)")
+        c3, c4 = st.columns(2)
+        posizione = c3.text_input("Location (optional)", placeholder="e.g., Cagliari, building B")
+        visibilita = c4.radio("Visibility", ["private", "public"], horizontal=True)
+        st.caption(
+            f"Owner: {st.session_state.get('user_name')} ({user_email}). "
+            "The creation date is set by the platform."
+        )
+
+    with card("drs"):
+        etichetta("2 · Digital Replicas (DR)")
+        st.caption("Optional: a DT can also have only services that don't read DR data (e.g. External ping).")
+
+        if not replicas:
+            # senza DR si puo' comunque creare un DT con soli servizi senza input
+            st.info("You have no Digital Replicas yet: you can still add services that don't need DR data.")
+
+        opzioni_dr = {
+            f" {rep.get('name') or rep.get('collezione')} (ID: {rep.get('device_id')})": rep
+            for rep in replicas
+        }
+        scelte_dr = st.multiselect("Select from your library:", list(opzioni_dr.keys()))
+        dr_selezionate = [opzioni_dr[nome] for nome in scelte_dr]
+
+        # porta assegnata in automatico dalla factory, nell'ordine di scelta
+        for i, dr in enumerate(dr_selezionate):
+            porta = 5000 if i == 0 else 5001 + i
+            st.caption(f"{dr.get('name')} -> port {porta}")
+
+        if st.button("If you don't find the DR you're looking for, create a new one..."):
+            st.switch_page("pages/1_Registration.py")
+
+    # input possibili: i parametri numerici delle DR scelte
+    input_possibili = {
+        f"{dr.get('name')} / {par}": {"dr_id": dr.get("device_id"), "parameter": par}
+        for dr in dr_selezionate
+        for par, tipo in (dr.get("parameters") or {}).items()
+        if tipo in TIPI_NUMERICI
+    }
+    # tolgo dai servizi gli input di DR non piu' scelte (quelli dai DT pubblici restano)
+    for srv in st.session_state["servizi_dt"]:
+        srv["inputs"] = [x for x in srv["inputs"]
+                         if x.get("source") == "public" or x in input_possibili.values()]
 
 
-with st.container(border=True):
-    st.subheader("3. Add one or more Services")
-    if not dr_selezionate:
-        st.info("Choose the Digital Replicas first: the services take their inputs from them.")
-    else:
+    def cerca_dt_pubblici(testo):
+        # DT pubblici (anche degli altri utenti) per nome; la factory cerca in nome e descrizione
+        try:
+            r = factory("GET", "/api/public_dt", params={"q": testo} if testo else None)
+        except Exception as e:
+            st.error(f"Error connecting to DT_factory: {e}")
+            return []
+        if r.status_code != 200:
+            st.error(f"Error: {errore(r)}")
+            return []
+        # solo quelli con almeno un parametro numerico da usare come input
+        return [dt for dt in r.json().get("dts", []) if dt.get("exposed_parameters")]
+
+
+    def input_data(ammessi):
+        """Riquadro "Input data": sorgente My DRs o Public DT, poi l'elenco "Selected inputs"
+        con gli input di tutte le sorgenti (in session_state, perche' il dialogo si ridisegna)."""
+        scelti = st.session_state["input_dialogo"]
+        fonte = st.radio("Source", ["My DRs", "Public DT"], horizontal=True)
+
+        if fonte == "My DRs":
+            opzioni = [k for k, v in input_possibili.items()
+                       if (not ammessi or v["parameter"] in ammessi) and v not in scelti]
+            if not input_possibili:
+                st.caption("No DR selected in step 2: choose your DRs there, or take the data from a public DT.")
+            nuovi = st.multiselect("Parameters of the DRs of this DT", opzioni, key="in_mie")
+            if st.button("Add to selected inputs", key="add_mie", disabled=not nuovi):
+                scelti.extend(input_possibili[x] for x in nuovi)
+                st.rerun(scope="fragment")
+        else:
+            testo = st.text_input("Search a public DT by name", key="in_cerca")
+            dts = cerca_dt_pubblici(testo.strip())
+            if not dts:
+                st.caption("No public DT with numeric parameters found.")
+                return
+            per_nome = {f"{dt['dt_name']} · by {'you' if dt.get('mine') else dt.get('owner_name') or '-'}"
+                        f" · {dt.get('category') or '-'}": dt for dt in dts}
+            dt = per_nome[st.selectbox("Public DT", list(per_nome))]
+            # parametri esposti dal DT: quelli numerici delle sue DR
+            esposti = {
+                f"{dr['dr_name']} / {par}": (dr, par)
+                for dr in dt.get("drs", [])
+                for par in dr.get("exposed", [])
+                if not ammessi or par in ammessi
+            }
+            nuovi = st.multiselect("Parameters exposed by this DT", list(esposti), key=f"in_pub_{dt['dt_id']}")
+            protocollo = st.radio(
+                "Protocol", ["HTTP", "MQTT"], horizontal=True, key="in_proto",
+                help="HTTP: the service reads the data from the API of the DR. "
+                     "MQTT: the service connects to the broker the DR is connected to.",
+            )
+            senza_mqtt = [esposti[x][0]["dr_name"] for x in nuovi
+                          if protocollo == "MQTT" and not esposti[x][0].get("mqtt")]
+            if senza_mqtt:
+                st.warning(f"{', '.join(sorted(set(senza_mqtt)))}: no MQTT broker, use HTTP.")
+            if st.button("Add to selected inputs", key="add_pub", disabled=not nuovi or bool(senza_mqtt)):
+                for x in nuovi:
+                    dr, par = esposti[x]
+                    nuovo = {
+                        "source": "public",
+                        "dt_id": dt["dt_id"],
+                        "dt_name": dt["dt_name"],
+                        "dr_id": dr["dr_id"],
+                        "dr_name": dr["dr_name"],
+                        "parameter": par,
+                        "protocol": protocollo.lower(),
+                    }
+                    if nuovo not in scelti:
+                        scelti.append(nuovo)
+                st.rerun(scope="fragment")
+
+
+    def elenco_input():
+        scelti = st.session_state["input_dialogo"]
+        st.markdown("**Selected inputs**")
+        if not scelti:
+            st.caption("None yet.")
+        nomi_dr = {dr.get("device_id"): dr.get("name") for dr in dr_selezionate}
+        for j, x in enumerate(list(scelti)):
+            c1, c2 = st.columns([6, 1], vertical_alignment="center")
+            c1.write(nome_input(x, nomi_dr))
+            if c2.button("Remove", key=f"rm_in_{j}"):
+                scelti.pop(j)
+                st.rerun(scope="fragment")
+
+
+    @st.dialog("Add service")
+    def add_service(service_id):
+        voce = catalogo[service_id]
+        st.caption(voce.get("description", ""))
+        if voce.get("min_inputs", 0) > 0:
+            st.markdown("**Input data**")
+            # un servizio degli utenti puo' lavorare solo su certi parametri
+            ammessi = voce.get("parameters") or {}
+            if ammessi:
+                st.caption(f"This service works on: {', '.join(ammessi)}")
+            input_data(ammessi)
+            elenco_input()
+            scelti = st.session_state["input_dialogo"]
+        else:
+            st.caption("This service doesn't need input data.")
+            scelti = []  # servizio che non legge le DR (es. External ping)
+        nome = st.text_input("Name in the DT", value=voce["name"])
+        st.markdown("**Service parameters**")
+        params = {}
+        for p in voce["params"]:
+            if p["type"] == "int":
+                params[p["name"]] = int(st.number_input(
+                    p["label"], value=int(p["default"]), min_value=int(p.get("min", 0)), step=1))
+            elif p["type"] == "str":
+                params[p["name"]] = st.text_input(p["label"], value=str(p["default"]))
+            else:
+                params[p["name"]] = st.number_input(p["label"], value=float(p["default"]))
+        if st.button("Add", type="primary"):
+            if len(scelti) < voce.get("min_inputs", 0):
+                st.warning(f"Choose at least {voce['min_inputs']} input.")
+                return
+            st.session_state["servizi_dt"].append(
+                {
+                    "service_id": service_id,
+                    "name": nome.strip() or voce["name"],
+                    "inputs": list(scelti),
+                    "params": params,
+                }
+            )
+            st.rerun()
+
+
+    with card("services"):
+        etichetta("3 · Services")
+        if not dr_selezionate:
+            st.info("No DR selected: services that read data can still use the parameters of a public DT.")
         colonne = st.columns(2)
         for i, (service_id, voce) in enumerate(catalogo.items()):
             col = colonne[i % 2]
-            col.markdown(f"**{voce['name']}**  \n<span style='color:#6B7280'>{voce.get('description', '')}</span>",
+            # i servizi proposti dagli utenti e approvati dall'admin mostrano l'autore
+            autore = "" if voce.get("builtin", True) else f" · by {voce.get('author') or 'a user'}"
+            col.markdown(f"**{voce['name']}**  \n<span class='muted'>{voce.get('description', '')}{autore}</span>",
                          unsafe_allow_html=True)
+            # gli input possono venire dalle DR di questo DT o da un DT pubblico
             if col.button("Add", key=f"add_{service_id}"):
+                st.session_state["input_dialogo"] = []  # nuovo dialogo: nessun input scelto
                 add_service(service_id)
 
-    st.markdown("**Services in this Digital Twin**")
-    if not st.session_state["servizi_dt"]:
-        st.caption("No services added yet. The same service can be added more than once.")
-    nomi_input = {(v["dr_id"], v["parameter"]): k for k, v in input_possibili.items()}
-    for i, srv in enumerate(list(st.session_state["servizi_dt"])):
-        c_testo, c_tolto = st.columns([8, 1], vertical_alignment="center")
-        ingressi = ", ".join(nomi_input.get((x["dr_id"], x["parameter"]), "?") for x in srv["inputs"]) or "no inputs"
-        parametri = ", ".join(f"{k}={v}" for k, v in srv["params"].items())
-        c_testo.write(f"{i + 1}. **{srv['name']}** ({catalogo.get(srv['service_id'], {}).get('name')}) - {ingressi} - {parametri}")
-        if c_tolto.button("Remove", key=f"rm_{i}"):
-            st.session_state["servizi_dt"].pop(i)
-            st.rerun()
+        st.divider()
+        etichetta("Services in this Digital Twin")
+        if not st.session_state["servizi_dt"]:
+            st.caption("No services added yet. The same service can be added more than once.")
+        nomi_dr = {dr.get("device_id"): dr.get("name") for dr in dr_selezionate}
+        for i, srv in enumerate(list(st.session_state["servizi_dt"])):
+            c_testo, c_tolto = st.container(key=f"row_srv_{i}").columns([8, 1], vertical_alignment="center")
+            ingressi = ", ".join(nome_input(x, nomi_dr) for x in srv["inputs"]) or "no inputs"
+            parametri = ", ".join(f"{k}={v}" for k, v in srv["params"].items())
+            c_testo.write(f"{i + 1}. **{srv['name']}** ({catalogo.get(srv['service_id'], {}).get('name')}) - {ingressi} - {parametri}")
+            if c_tolto.button("Remove", key=f"rm_{i}"):
+                st.session_state["servizi_dt"].pop(i)
+                st.rerun()
 
-st.write("")
+    st.write("")
 
-if st.button(
-    "Assemble and Save Digital Twin", type="primary", use_container_width=True
-):
-    servizi = st.session_state["servizi_dt"]
-    if not nome_dt.strip():
-        st.warning("You must enter a name for the Digital Twin before saving it.")
-    elif not dr_selezionate:
-        st.warning("You must select at least one Digital Replica.")
-    elif any(len(s["inputs"]) < catalogo.get(s["service_id"], {}).get("min_inputs", 0) for s in servizi):
-        st.warning("A service has lost its inputs: add them again or remove it.")
-    else:
-        # l'utente lo ricava la factory dal token del login
-        payload_dt = {
-            "dt_name": nome_dt.strip(),
-            "description": descrizione,
-            "category": categoria,
-            "location": posizione,
-            "visibility": visibilita,
-            "drs": [{"dr_id": dr.get("device_id")} for dr in dr_selezionate],
-            "services": servizi,
-        }
+    b_cancel, b_create, _ = st.columns([1, 2, 4])
+    if b_cancel.button("Cancel", use_container_width=True):
+        st.switch_page("pages/1_My_DTs.py")
+    if b_create.button(
+        "Assemble and Save Digital Twin", key="main_btn_create", use_container_width=True
+    ):
+        servizi = st.session_state["servizi_dt"]
+        if not nome_dt.strip():
+            st.warning("You must enter a name for the Digital Twin before saving it.")
+        elif not dr_selezionate and not servizi:
+            st.warning("Select at least one Digital Replica or add at least one service.")
+        elif any(len(s["inputs"]) < catalogo.get(s["service_id"], {}).get("min_inputs", 0) for s in servizi):
+            st.warning("A service has lost its inputs: add them again or remove it.")
+        else:
+            # l'utente lo ricava la factory dal token del login
+            payload_dt = {
+                "dt_name": nome_dt.strip(),
+                "description": descrizione,
+                "category": categoria,
+                "location": posizione,
+                "visibility": visibilita,
+                "drs": [{"dr_id": dr.get("device_id")} for dr in dr_selezionate],
+                "services": servizi,
+            }
 
-        cambio_pagina_autorizzato = False
+            cambio_pagina_autorizzato = False
 
-        with st.spinner("Saving to the database and deploying on K3s."):
-            try:
-                res_create = factory("POST", "/api/create_dt", json=payload_dt, timeout=60)
-                if res_create.status_code == 201:
-                    st.success("Build and save successful!")
-                    st.session_state["servizi_dt"] = []
-                    cambio_pagina_autorizzato = True
-                else:
-                    st.error(f"Error while creating the DT: {errore(res_create)}")
-            except Exception as e:
-                st.error(f"Errore durante la creazione: {e}")
+            with st.spinner("Saving to the database and deploying on K3s."):
+                try:
+                    res_create = factory("POST", "/api/create_dt", json=payload_dt, timeout=60)
+                    if res_create.status_code == 201:
+                        st.success("Build and save successful!")
+                        st.session_state["servizi_dt"] = []
+                        cambio_pagina_autorizzato = True
+                    else:
+                        st.error(f"Error while creating the DT: {errore(res_create)}")
+                except Exception as e:
+                    st.error(f"Errore durante la creazione: {e}")
 
-        if cambio_pagina_autorizzato:
-            st.switch_page("pages/1_My_DTs.py")
+            if cambio_pagina_autorizzato:
+                st.switch_page("pages/1_My_DTs.py")

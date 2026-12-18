@@ -155,3 +155,169 @@ def review_parameter_request():
         return jsonify({"message": "Request " + decision}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ---------------- pagine admin: Users e DR parameters ----------------
+
+STATI_UTENTE = ("active", "pending", "rejected", "suspended")
+
+
+def is_admin_email(email):
+    return bool(email) and email == os.environ.get("ADMIN_EMAIL")
+
+
+# email dell'admin: nella query (GET/DELETE) oppure nel JSON (POST/PUT)
+def admin_email():
+    data = request.get_json(silent=True) or {}
+    return request.args.get("email") or data.get("email")
+
+
+# lista degli utenti, senza password; status mancante = utente registrato prima dell'approvazione
+@app.route("/admin/users", methods=["GET"])
+def admin_users():
+    if not is_admin_email(admin_email()):
+        return jsonify({"error": "Only the admin can see the users"}), 403
+    try:
+        db = get_db()
+        dr_db = get_dr_db()
+        utenti = []
+        for doc in db.User.find({}, {"password": 0}).sort("_id", -1):
+            utenti.append(
+                {
+                    "user_id": str(doc["_id"]),
+                    "name": doc.get("name"),
+                    "email": doc.get("email"),
+                    "organization": doc.get("organization"),
+                    "reason": doc.get("reason_to_access"),
+                    "status": doc.get("status", "active"),
+                    "created_at": doc["_id"].generation_time.strftime("%Y-%m-%d %H:%M"),
+                    "replicas": dr_db.registered_devices.count_documents({"owner": doc.get("email")}),
+                }
+            )
+        return jsonify({"users": utenti}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# l'admin cambia lo stato di un utente: active (approvato), rejected, suspended
+@app.route("/admin/review_user", methods=["POST"])
+def admin_review_user():
+    data = request.get_json(silent=True) or {}
+    if not is_admin_email(data.get("email")):
+        return jsonify({"error": "Only the admin can review users"}), 403
+    stato = data.get("status")
+    if stato not in STATI_UTENTE:
+        return jsonify({"error": "status must be one of " + ", ".join(STATI_UTENTE)}), 400
+    try:
+        risultato = get_db().User.update_one(
+            {"_id": ObjectId(data.get("user_id"))}, {"$set": {"status": stato}}
+        )
+        if risultato.matched_count == 0:
+            return jsonify({"error": "User not found"}), 404
+        return jsonify({"message": f"User {stato}"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# cancella l'utente; namespace e DT li cancella la factory (DELETE /api/namespace/<user_id>)
+@app.route("/admin/users/<user_id>", methods=["DELETE"])
+def admin_delete_user(user_id):
+    if not is_admin_email(admin_email()):
+        return jsonify({"error": "Only the admin can delete users"}), 403
+    try:
+        risultato = get_db().User.delete_one({"_id": ObjectId(user_id)})
+        if risultato.deleted_count == 0:
+            return jsonify({"error": "User not found"}), 404
+        return jsonify({"message": "User deleted"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# parametri con il numero di DR che li usano (un parametro usato non si cancella)
+@app.route("/admin/parameters", methods=["GET"])
+def admin_parameters():
+    if not is_admin_email(admin_email()):
+        return jsonify({"error": "Only the admin can manage the parameters"}), 403
+    try:
+        dr_db = get_dr_db()
+        parametri = []
+        for doc in dr_db.Parameters.find({}).sort("name", 1):
+            parametri.append(
+                {
+                    "name": doc["name"],
+                    "type": doc.get("type"),
+                    "unit": doc.get("unit"),
+                    "used_by": dr_db.registered_devices.count_documents(
+                        {f"parameters.{doc['name']}": {"$exists": True}}
+                    ),
+                }
+            )
+        return jsonify({"parameters": parametri}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+TIPI_PARAMETRO = ("float", "int", "string")
+
+
+@app.route("/admin/parameters", methods=["POST"])
+def admin_add_parameter():
+    data = request.get_json(silent=True) or {}
+    if not is_admin_email(data.get("email")):
+        return jsonify({"error": "Only the admin can manage the parameters"}), 403
+    nome = (data.get("name") or "").strip()
+    if not nome:
+        return jsonify({"error": "name missing"}), 400
+    if data.get("type") not in TIPI_PARAMETRO:
+        return jsonify({"error": "type must be float, int or string"}), 400
+    try:
+        dr_db = get_dr_db()
+        if dr_db.Parameters.find_one({"name": same_name(nome)}):
+            return jsonify({"error": "Parameter already in the list"}), 409
+        dr_db.Parameters.insert_one(
+            {"name": nome, "type": data["type"], "unit": (data.get("unit") or "").strip()}
+        )
+        return jsonify({"message": f"Parameter {nome} added"}), 201
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# si cambia sempre l'unita'; il tipo solo se nessuna DR usa il parametro
+@app.route("/admin/parameters/<name>", methods=["PUT"])
+def admin_edit_parameter(name):
+    data = request.get_json(silent=True) or {}
+    if not is_admin_email(data.get("email")):
+        return jsonify({"error": "Only the admin can manage the parameters"}), 403
+    try:
+        dr_db = get_dr_db()
+        parametro = dr_db.Parameters.find_one({"name": name})
+        if not parametro:
+            return jsonify({"error": "Parameter not found"}), 404
+        modifiche = {"unit": (data.get("unit") or "").strip()}
+        tipo = data.get("type")
+        if tipo and tipo != parametro.get("type"):
+            if tipo not in TIPI_PARAMETRO:
+                return jsonify({"error": "type must be float, int or string"}), 400
+            if dr_db.registered_devices.count_documents({f"parameters.{name}": {"$exists": True}}):
+                return jsonify({"error": "The type can't change: some Digital Replicas use this parameter"}), 409
+            modifiche["type"] = tipo
+        dr_db.Parameters.update_one({"name": name}, {"$set": modifiche})
+        return jsonify({"message": f"Parameter {name} updated"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/parameters/<name>", methods=["DELETE"])
+def admin_delete_parameter(name):
+    if not is_admin_email(admin_email()):
+        return jsonify({"error": "Only the admin can manage the parameters"}), 403
+    try:
+        dr_db = get_dr_db()
+        if dr_db.registered_devices.count_documents({f"parameters.{name}": {"$exists": True}}):
+            return jsonify({"error": "Some Digital Replicas use this parameter: it can't be deleted"}), 409
+        risultato = dr_db.Parameters.delete_one({"name": name})
+        if risultato.deleted_count == 0:
+            return jsonify({"error": "Parameter not found"}), 404
+        return jsonify({"message": f"Parameter {name} deleted"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500

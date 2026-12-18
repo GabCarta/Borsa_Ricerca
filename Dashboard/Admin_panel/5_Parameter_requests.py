@@ -3,6 +3,7 @@
 import os
 import requests
 import streamlit as st
+from sessione import esci
 
 st.set_page_config(
     page_title="Parameter requests", layout="wide", initial_sidebar_state="collapsed"
@@ -32,6 +33,7 @@ MENU = {
 
 ACCENT = "#4F46E5"
 BORDER = "#E5E7EB"
+AGGIORNA = "15s"  # ogni quanto la lista si aggiorna da sola
 
 st.markdown(
     f"""
@@ -146,7 +148,7 @@ with st.container(key="topbar"):
         unsafe_allow_html=True,
     )
     if c_logout.button("Log out", key="logout_btn"):
-        st.session_state.clear()
+        esci()  # svuota la sessione e cancella il cookie del login
         st.switch_page(HOME)
 
 
@@ -186,36 +188,41 @@ with col_main:
         if messaggio:
             st.toast(messaggio)
 
-        richieste = carica_richieste()
+        # si ridisegna da solo ogni AGGIORNA secondi, senza ricaricare la pagina
+        @st.fragment(run_every=AGGIORNA)
+        def aggiorna():
+            richieste = carica_richieste()
 
-        with st.container(key="pending"):
-            st.markdown(
-                "<div class='box-label'>Pending requests</div>", unsafe_allow_html=True
-            )
-            if not richieste:
+            with st.container(key="pending"):
                 st.markdown(
-                    "<span class='muted'>No pending requests.</span>",
-                    unsafe_allow_html=True,
+                    "<div class='box-label'>Pending requests</div>", unsafe_allow_html=True
                 )
+                if not richieste:
+                    st.markdown(
+                        "<span class='muted'>No pending requests.</span>",
+                        unsafe_allow_html=True,
+                    )
 
-            for r in richieste:
-                id_r = r["_id"]
-                c_testo, c_approve, c_reject = st.container(key=f"req_{id_r}").columns(
-                    [6, 1, 1], vertical_alignment="center"
-                )
+                for r in richieste:
+                    id_r = r["_id"]
+                    c_testo, c_approve, c_reject = st.container(key=f"req_{id_r}").columns(
+                        [6, 1, 1], vertical_alignment="center"
+                    )
 
-                # "solar radiation · W/m²  from mario@..."  e sotto il motivo, se c'è
-                unita = f" · <b>{r['unit']}</b>" if r.get("unit") else ""
-                testo = f"{r['name']}{unita} <span class='muted'>({r['type']}) from {r['email']}</span>"
-                if r.get("reason"):
-                    testo += f"<div class='reason'>{r['reason']}</div>"
-                c_testo.markdown(testo, unsafe_allow_html=True)
+                    # "solar radiation · W/m²  from mario@..."  e sotto il motivo, se c'è
+                    unita = f" · <b>{r['unit']}</b>" if r.get("unit") else ""
+                    testo = f"{r['name']}{unita} <span class='muted'>({r['type']}) from {r['email']}</span>"
+                    if r.get("reason"):
+                        testo += f"<div class='reason'>{r['reason']}</div>"
+                    c_testo.markdown(testo, unsafe_allow_html=True)
 
-                if c_approve.button(
-                    "Approve", key=f"approve_{id_r}", use_container_width=True
-                ):
-                    decidi(id_r, "accepted")
-                if c_reject.button(
-                    "Reject", key=f"reject_{id_r}", use_container_width=True
-                ):
-                    decidi(id_r, "rejected")
+                    if c_approve.button(
+                        "Approve", key=f"approve_{id_r}", use_container_width=True
+                    ):
+                        decidi(id_r, "accepted")
+                    if c_reject.button(
+                        "Reject", key=f"reject_{id_r}", use_container_width=True
+                    ):
+                        decidi(id_r, "rejected")
+
+        aggiorna()

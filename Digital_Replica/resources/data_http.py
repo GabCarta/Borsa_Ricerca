@@ -98,6 +98,10 @@ def get_data():
     if mode == "history":
 
         cursor = db[nome_collezione].find({"dr_id": sender_id}).sort("orario_invio", -1)
+        # facoltativo: solo le ultime N misure (lo usano i servizi che leggono una DR di un DT pubblico)
+        limite = request.args.get("limit", type=int)
+        if limite and limite > 0:
+            cursor = cursor.limit(limite)
 
         lista_risultati = []
         for documento in cursor:

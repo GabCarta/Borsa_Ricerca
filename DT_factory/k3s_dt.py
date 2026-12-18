@@ -189,7 +189,8 @@ def _owner(deployment):
 def spawn_digital_twin(namespace, pod_name, drs, services):
     """
     drs      = [{"dr_id", "port", "profile": {...}, "security_key"}, ...]   una DR = un container
-    services = [{"instance_id", "service_id", "port", "config": {...}}, ...] un'istanza = un container
+    services = [{"instance_id", "service_id", "port", "config": {...}, "code"?}, ...] un'istanza = un container
+               ("code" solo per i servizi degli utenti: finisce nella ConfigMap come <instance_id>.py)
     Crea Deployment, Secret, ConfigMap, PVC e due Service:
     - <pod_name>      NodePort, solo le porte delle DR (ricevono i dati da fuori);
     - <pod_name>-int  ClusterIP, le porte dei servizi: da fuori non si raggiungono,
@@ -238,6 +239,9 @@ def spawn_digital_twin(namespace, pod_name, drs, services):
         nome = srv["instance_id"]
         porta = srv["port"]
         config_files[f"{nome}.json"] = json.dumps(srv["config"])
+        if srv.get("code"):
+            # servizio di un utente: codice approvato dall'admin, letto da main.py (code_file)
+            config_files[f"{nome}.py"] = srv["code"]
         containers.append(
             client.V1Container(
                 name=nome,
@@ -335,21 +339,23 @@ def spawn_digital_twin(namespace, pod_name, drs, services):
         )
         # NodePort solo per le DR: K3s assegna una porta 30000-32767 a ognuna.
         # externalTrafficPolicy Local: il pod vede l'IP vero del client (serve alla NetworkPolicy)
-        esposto = core_v1.create_namespaced_service(
-            namespace=namespace,
-            body=client.V1Service(
-                metadata=client.V1ObjectMeta(name=pod_name, labels=etichette, owner_references=owner),
-                spec=client.V1ServiceSpec(
-                    type="NodePort",
-                    selector=etichette,
-                    ports=porte_dr,
-                    external_traffic_policy="Local",
+        # Un DT con soli servizi non ha DR: niente NodePort (K3s rifiuta un Service senza porte).
+        if porte_dr:
+            esposto = core_v1.create_namespaced_service(
+                namespace=namespace,
+                body=client.V1Service(
+                    metadata=client.V1ObjectMeta(name=pod_name, labels=etichette, owner_references=owner),
+                    spec=client.V1ServiceSpec(
+                        type="NodePort",
+                        selector=etichette,
+                        ports=porte_dr,
+                        external_traffic_policy="Local",
+                    ),
                 ),
-            ),
-        )
-        assegnate = {p.port: p.node_port for p in esposto.spec.ports}
-        for dr in drs:
-            dr["node_port"] = assegnate.get(dr["port"])
+            )
+            assegnate = {p.port: p.node_port for p in esposto.spec.ports}
+            for dr in drs:
+                dr["node_port"] = assegnate.get(dr["port"])
 
         # servizi: solo dentro il cluster (ClusterIP), nessuna porta aperta sulla VM
         if porte_servizi:
@@ -375,10 +381,58 @@ def spawn_digital_twin(namespace, pod_name, drs, services):
         return False, f"K3s error: {e}"
 
 
+def indirizzo_interno(namespace, pod_name, porta):
+    # indirizzo di una DR dentro il cluster (Service <pod_name>), usato dai servizi degli altri DT
+    return f"http://{pod_name}.{namespace}.svc.cluster.local:{porta}"
+
+
+def set_dt_pubblico(namespace, pod_name, porte_dr, pubblico):
+    """
+    DT pubblico: la NetworkPolicy <pod_name>-public lascia arrivare alle porte delle sue DR
+    le richieste dei pod degli altri namespace utente (servizi che usano le DR come input HTTP).
+    Le altre porte (servizi, mongo) restano chiuse. DT privato: la policy viene cancellata.
+    Le NetworkPolicy si sommano: dt-isolation resta com'e'.
+    """
+    if not NETWORK_POLICY:
+        return
+    apps_v1, _, net_v1 = _api()
+    nome = f"{pod_name}-public"
+    if not pubblico or not porte_dr:
+        _cancella_se_esiste(net_v1.delete_namespaced_network_policy, nome, namespace)
+        return
+    deployment = apps_v1.read_namespaced_deployment(pod_name, namespace)
+    _crea_se_manca(
+        net_v1.create_namespaced_network_policy,
+        namespace,
+        client.V1NetworkPolicy(
+            metadata=client.V1ObjectMeta(
+                name=nome,
+                labels={"app": "digital-twin", "dt-name": pod_name},
+                owner_references=_owner(deployment),  # cancellata insieme al DT
+            ),
+            spec=client.V1NetworkPolicySpec(
+                pod_selector=client.V1LabelSelector(match_labels={"app": "digital-twin", "dt-name": pod_name}),
+                policy_types=["Ingress"],
+                ingress=[
+                    client.V1NetworkPolicyIngressRule(
+                        _from=[
+                            # pod di qualsiasi namespace utente (creati da ensure_namespace)
+                            client.V1NetworkPolicyPeer(
+                                namespace_selector=client.V1LabelSelector(match_labels={"app": "dt-platform"})
+                            )
+                        ],
+                        ports=[client.V1NetworkPolicyPort(port=int(p), protocol="TCP") for p in porte_dr],
+                    )
+                ],
+            ),
+        ),
+    )
+
+
 def delete_digital_twin(namespace, pod_name):
     # cancellando il Deployment il garbage collector cancella gli oggetti con l'ownerReference.
     # Li cancello anche uno per uno, nel caso uno fosse stato creato senza owner.
-    apps_v1, core_v1, _ = _api()
+    apps_v1, core_v1, net_v1 = _api()
     _cancella_se_esiste(
         apps_v1.delete_namespaced_deployment,
         pod_name,
@@ -387,6 +441,8 @@ def delete_digital_twin(namespace, pod_name):
     )
     _cancella_se_esiste(core_v1.delete_namespaced_service, pod_name, namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_service, f"{pod_name}-int", namespace)
+    if NETWORK_POLICY:
+        _cancella_se_esiste(net_v1.delete_namespaced_network_policy, f"{pod_name}-public", namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_config_map, pod_name, namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_secret, pod_name, namespace)
     _cancella_se_esiste(

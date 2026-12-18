@@ -6,6 +6,7 @@ import requests
 from indirizzi import AUTH_URL
 import streamlit as st
 import yaml
+from sessione import ripristina
 
 # file con la lista di partenza dei parametri 
 PARAMETER_FILE = os.environ.get(
@@ -36,6 +37,9 @@ except Exception as e:
     print(f"Parameters not loaded: {e}")  # finisce in "docker logs dashboard"
 
 
+# dopo un F5 rimette in sessione l'utente del cookie (vedi sessione.py)
+ripristina()
+
 # elenco di tutte le pagine: Streamlit apre solo quelle scritte qui
 pagine = [
     st.Page("welcome_page.py", default=True),
@@ -50,6 +54,7 @@ pagine = [
     st.Page("pages/4_Gestione_Chiavi.py"),
     st.Page("pages/4_Get_Data.py"),
     st.Page("pages/5_Public_DTs.py"),
+    st.Page("pages/6_Request_service.py"),
     st.Page("pages/New_Digital_Replica.py"),
     # pagine admin
     st.Page("Admin_panel/1_Overview.py"),

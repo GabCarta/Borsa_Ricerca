@@ -6,6 +6,7 @@ It provides an overview of the system, including user management,
 
 import os
 import streamlit as st
+from sessione import esci
 import requests
 
 st.set_page_config(
@@ -34,6 +35,7 @@ MENU = {
 
 ACCENT = "#4F46E5"
 BORDER = "#E5E7EB"
+AGGIORNA = "15s"  # ogni quanto si aggiornano i numeri
 
 
 st.markdown(
@@ -125,17 +127,57 @@ def carica_overview():
     return None
 
 
-dati = carica_overview()
-
-
 # return the number of request
-def numero(*chiavi):
+def numero(dati, *chiavi):
     valore = dati
     for chiave in chiavi:
         if not isinstance(valore, dict):
             return "—"
         valore = valore.get(chiave)
     return "—" if valore is None else valore
+
+
+# contatori e To handle: si ridisegnano da soli ogni AGGIORNA secondi, senza ricaricare la pagina
+@st.fragment(run_every=AGGIORNA)
+def aggiorna():
+    dati = carica_overview()
+    # counter of different type of requests
+    contatori = [
+        ("users", "Users", numero(dati, "users")),
+        ("dt", "Digital Twins", numero(dati, "digital_twins")),
+        ("pending", "Pending requests", numero(dati, "pending", "total")),
+    ]
+    for colonna, (chiave, etichetta, valore) in zip(st.columns(3), contatori):
+        with colonna.container(key=f"stat_{chiave}"):
+            st.markdown(
+                f"<div class='box-label'>{etichetta}</div><div class='stat-num'>{valore}</div>",
+                unsafe_allow_html=True,
+            )
+
+    # box of requests
+    da_gestire = [
+        ("registrations", "Registration requests", "users"),
+        ("parameters", "New parameter requests", "parameter_requests"),
+        ("services", "Services under review", "service_review"),
+    ]
+    with st.container(key="todo"):
+        st.markdown(
+            "<div class='box-label'>To handle</div>", unsafe_allow_html=True
+        )
+        for chiave, etichetta, pagina in da_gestire:
+            valore = numero(dati, "pending", chiave)
+            classe = (
+                "badge on" if isinstance(valore, int) and valore > 0 else "badge"
+            )
+            c_testo, c_link = st.container(key=f"todo_{chiave}").columns(
+                [6, 1], vertical_alignment="center"
+            )
+            c_testo.markdown(
+                f"{etichetta}<span class='{classe}'>{valore}</span>",
+                unsafe_allow_html=True,
+            )
+            with c_link:
+                link_pagina(pagina, label="Open ›")
 
 
 nome_utente = st.session_state.get("user_name") or "admin"
@@ -149,7 +191,7 @@ with st.container(key="topbar"):
         unsafe_allow_html=True,
     )
     if c_logout.button("Log out", key="logout_btn"):
-        st.session_state.clear()  # tolgo login, email e ruolo
+        esci()  # svuota la sessione e cancella il cookie del login
         st.switch_page(HOME)
 
 
@@ -179,41 +221,4 @@ with col_nav:
 with col_main:
     with st.container(key="main"):
         st.title("Overview")
-
-        # counter of different type of requests
-        contatori = [
-            ("users", "Users", numero("users")),
-            ("dt", "Digital Twins", numero("digital_twins")),
-            ("pending", "Pending requests", numero("pending", "total")),
-        ]
-        for colonna, (chiave, etichetta, valore) in zip(st.columns(3), contatori):
-            with colonna.container(key=f"stat_{chiave}"):
-                st.markdown(
-                    f"<div class='box-label'>{etichetta}</div><div class='stat-num'>{valore}</div>",
-                    unsafe_allow_html=True,
-                )
-
-        # box of requests
-        da_gestire = [
-            ("registrations", "Registration requests", "users"),
-            ("parameters", "New parameter requests", "parameter_requests"),
-            ("services", "Services under review", "service_review"),
-        ]
-        with st.container(key="todo"):
-            st.markdown(
-                "<div class='box-label'>To handle</div>", unsafe_allow_html=True
-            )
-            for chiave, etichetta, pagina in da_gestire:
-                valore = numero("pending", chiave)
-                classe = (
-                    "badge on" if isinstance(valore, int) and valore > 0 else "badge"
-                )
-                c_testo, c_link = st.container(key=f"todo_{chiave}").columns(
-                    [6, 1], vertical_alignment="center"
-                )
-                c_testo.markdown(
-                    f"{etichetta}<span class='{classe}'>{valore}</span>",
-                    unsafe_allow_html=True,
-                )
-                with c_link:
-                    link_pagina(pagina, label="Open ›")
+        aggiorna()
