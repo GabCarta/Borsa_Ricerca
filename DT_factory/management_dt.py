@@ -22,14 +22,12 @@ from k3s_dt import (
     dt_state,
     ensure_namespace,
     errore_k8s,
-    indirizzo_interno,
     namespace_utente,
     nome_k8s,
     porta_dr,
     porta_servizio,
     scale_digital_twin,
     servizio_api,
-    set_dt_pubblico,
     spawn_digital_twin,
 )
 from kubernetes.client.exceptions import ApiException
@@ -38,7 +36,6 @@ from service_catalog import check_params, full_catalog
 # indirizzo a cui sono raggiungibili le NodePort dei DT (IP della VM con K3s)
 DT_PUBLIC_HOST = os.environ.get("DT_PUBLIC_HOST", "localhost")
 TIPI_NUMERICI = ("float", "int")
-PROTOCOLLI = ("http", "mqtt")
 
 
 # Funzione usata per instaurare la connessione con il database della piattaforma
@@ -105,32 +102,9 @@ def pubblico(dt):
     return dt
 
 
-def parametri_esposti(dr):
-    # parametri di una DR di un DT pubblico che gli altri utenti possono usare come input
-    return [p for p, tipo in (dr.get("parameters") or {}).items() if tipo in TIPI_NUMERICI]
-
-
-def nome_input(inp, nomi_dr):
-    if inp.get("source") == "public":
-        return f"{inp.get('dt_name')}/{inp.get('dr_name')}.{inp['parameter']} ({inp.get('protocol', 'http').upper()})"
-    return f"{nomi_dr.get(inp['dr_id'], inp['dr_id'])}.{inp['parameter']}"
-
-
-# DR con un broker MQTT nel profilo (servono per gli input MQTT dai DT pubblici)
-def dr_con_mqtt(ids):
-    if not ids:
-        return set()
-    return {
-        p["id"]
-        for p in get_dr_db().registered_devices.find({"id": {"$in": list(ids)}}, {"_id": 0, "id": 1, "mqtt": 1})
-        if (p.get("mqtt") or {}).get("broker_address")
-    }
-
-
-# vista di un DT pubblico per gli altri utenti: descrizione, DR con i parametri esposti e servizi,
-# senza indirizzi, namespace, pod, email del proprietario e token.
-# dr_id serve a chi sceglie un parametro come input di un suo servizio (Create DT, sorgente "Public DT")
-def vista_pubblica(dt, con_mqtt=frozenset()):
+# vista di un DT pubblico per gli altri utenti: descrizione, DR e servizi,
+# senza indirizzi, namespace, pod, email del proprietario e token
+def vista_pubblica(dt):
     nomi_dr = {d["dr_id"]: d.get("dr_name") for d in dt.get("drs", [])}
     return {
         "dt_id": dt["dt_id"],
@@ -142,23 +116,13 @@ def vista_pubblica(dt, con_mqtt=frozenset()):
         "created_at": dt.get("created_at"),
         "status": dt.get("status"),
         "mine": dt.get("owner_id") == g.utente["user_id"],
-        "drs": [
-            {
-                "dr_id": d["dr_id"],
-                "dr_name": d.get("dr_name"),
-                "parameters": d.get("parameters", {}),
-                "exposed": parametri_esposti(d),
-                "mqtt": d["dr_id"] in con_mqtt,
-            }
-            for d in dt.get("drs", [])
-        ],
-        "exposed_parameters": sum(len(parametri_esposti(d)) for d in dt.get("drs", [])),
+        "drs": [{"dr_name": d.get("dr_name"), "parameters": d.get("parameters", {})} for d in dt.get("drs", [])],
         "services": [
             {
                 "name": s.get("name"),
                 "service_id": s.get("service_id"),
                 "params": s.get("params", {}),
-                "inputs": [nome_input(i, nomi_dr) for i in s.get("inputs", [])],
+                "inputs": [f"{nomi_dr.get(i['dr_id'], i['dr_id'])}.{i['parameter']}" for i in s.get("inputs", [])],
             }
             for s in dt.get("services", [])
         ],
@@ -209,59 +173,8 @@ def prepara_drs(richieste, email):
     return drs, None
 
 
-def input_pubblico(inp, nome, instance_id):
-    """
-    Input preso da una DR di un DT pubblico (anche di un altro utente).
-    Il servizio non legge il db dell'altro DT: con "http" chiama l'API getData della DR
-    (indirizzo interno del cluster), con "mqtt" si iscrive al broker della DR.
-    I dati letti li copia nel db del proprio DT, nella collection indicata qui,
-    cosi' le funzioni dei servizi lavorano come con le DR del DT.
-    Restituisce (input, DT pubblico, errore).
-    """
-    par = inp.get("parameter")
-    protocollo = (inp.get("protocol") or "http").lower()
-    if protocollo not in PROTOCOLLI:
-        return None, None, f"'{nome}': protocol must be HTTP or MQTT"
-    dt = get_dt_db().DT.find_one({"dt_id": inp.get("dt_id"), "visibility": "public"})
-    if not dt:
-        return None, None, f"'{nome}': public Digital Twin {inp.get('dt_id')} not found (or no longer public)"
-    dr = next((d for d in dt.get("drs", []) if d["dr_id"] == inp.get("dr_id")), None)
-    if not dr:
-        return None, None, f"'{nome}': DR {inp.get('dr_id')} is not in the public DT '{dt.get('dt_name')}'"
-    if par not in parametri_esposti(dr):
-        return None, None, f"'{nome}': {par} is not a numeric parameter of {dr.get('dr_name')}"
-
-    nuovo = {
-        "source": "public",
-        "dt_id": dt["dt_id"],
-        "dt_name": dt.get("dt_name"),
-        "owner_name": dt.get("owner_name"),
-        "dr_id": dr["dr_id"],
-        "dr_name": dr.get("dr_name"),
-        "parameter": par,
-        "protocol": protocollo,
-        # collection nel db del proprio DT in cui il servizio copia i dati letti
-        "collection": f"public_{instance_id.replace('-', '_')}",
-    }
-    if protocollo == "http":
-        nuovo["url"] = indirizzo_interno(dt["namespace"], dt["pod_name"], dr["port"])
-    else:
-        profilo = get_dr_db().registered_devices.find_one({"id": dr["dr_id"]}, {"_id": 0, "mqtt": 1}) or {}
-        mqtt = profilo.get("mqtt") or {}
-        if not mqtt.get("broker_address") or not mqtt.get("topic_subscribe"):
-            return None, None, f"'{nome}': {dr.get('dr_name')} has no MQTT broker, choose HTTP"
-        nuovo["mqtt"] = {
-            "broker_address": mqtt["broker_address"],
-            "port": int(mqtt.get("port") or 1883),
-            # setData della DR pubblica su <topic_subscribe>/<id>: mi iscrivo a tutto il ramo
-            "topic": f"{mqtt['topic_subscribe']}/#",
-        }
-    return nuovo, dt, None
-
-
 def prepara_servizi(richieste, drs):
     per_id = {d["dr_id"]: d for d in drs}
-    dt_pubblici = {}  # DT pubblici usati come sorgente: la factory apre loro la NetworkPolicy
     # con il codice: i servizi degli utenti lo portano nella ConfigMap del DT
     catalogo = full_catalog(with_code=True) if richieste else {}
     servizi = []
@@ -273,25 +186,8 @@ def prepara_servizi(richieste, drs):
             return None, f"Service {i + 1}: {errore}"
         nome = (s.get("name") or voce["name"]).strip()
 
-        # id unico nel DT: nome del container, configurazione e risultati
-        instance_id = f"svc-{i + 1}"
-
         inputs = []
         for inp in s.get("inputs") or []:
-            if inp.get("source") == "public":
-                if voce.get("parameters") and inp.get("parameter") not in voce["parameters"]:
-                    return None, f"'{nome}' works only on: {', '.join(voce['parameters'])}"
-                nuovo, dt_pub, errore = input_pubblico(inp, nome, instance_id)
-                if errore:
-                    return None, errore
-                # stessa DR con due protocolli: le misure arriverebbero due volte
-                if any(x.get("source") == "public" and x["dr_id"] == nuovo["dr_id"]
-                       and x["protocol"] != nuovo["protocol"] for x in inputs):
-                    return None, f"'{nome}': use one protocol for {nuovo['dr_name']} ({nuovo['dt_name']})"
-                if nuovo["protocol"] == "http":
-                    dt_pubblici[dt_pub["dt_id"]] = dt_pub
-                inputs.append(nuovo)
-                continue
             dr = per_id.get(inp.get("dr_id"))
             par = inp.get("parameter")
             if not dr:
@@ -303,7 +199,12 @@ def prepara_servizi(richieste, drs):
                 return None, f"'{nome}' works only on: {', '.join(voce['parameters'])}"
             inputs.append({"dr_id": dr["dr_id"], "parameter": par, "collection": dr["collection"]})
         if len(inputs) < voce["min_inputs"]:
-            return None, f"'{nome}': choose at least {voce['min_inputs']} input (from your DRs or from a public DT)"
+            if not drs:
+                return None, f"'{nome}' reads data from the DRs: add at least one Digital Replica to the DT"
+            return None, f"'{nome}': choose at least {voce['min_inputs']} input"
+
+        # id unico nel DT: nome del container, configurazione e risultati
+        instance_id = f"svc-{i + 1}"
         intervallo = params.pop("interval")
         config = {
             "instance_id": instance_id,
@@ -331,14 +232,6 @@ def prepara_servizi(richieste, drs):
             servizio["version"] = voce.get("approved_at")
             config["code_file"] = f"{CONFIG_DIR}/{instance_id}.py"
         servizi.append(servizio)
-
-    # le DR dei DT pubblici letti via HTTP devono accettare richieste dagli altri namespace
-    # (la NetworkPolicy dt-isolation le blocca). Vale anche per i DT pubblici creati prima.
-    for dt in dt_pubblici.values():
-        try:
-            set_dt_pubblico(dt["namespace"], dt["pod_name"], [d["port"] for d in dt.get("drs", [])], True)
-        except ApiException as e:
-            return None, f"Public DT '{dt.get('dt_name')}': {errore_k8s(e)}"
     return servizi, None
 
 
@@ -415,9 +308,6 @@ def create_dt():
 
     #  salva il DT nel db Digital_Twin; se non riesce il DT su K3s non deve restare orfano
     try:
-        if dt["visibility"] == "public" and drs:
-            # le sue DR si possono leggere dai servizi dei DT degli altri utenti
-            set_dt_pubblico(namespace, pod_name, [d["port"] for d in drs], True)
         get_dt_db().DT.insert_one(dict(dt))
     except Exception as e:
         delete_digital_twin(namespace, pod_name)
@@ -465,9 +355,7 @@ def get_public_dts():
         testo = {"$regex": re.escape(request.args["q"]), "$options": "i"}
         filtro["$or"] = [{"dt_name": testo}, {"description": testo}]
     try:
-        trovati = list(get_dt_db().DT.find(filtro).sort("created_at", -1))
-        con_mqtt = dr_con_mqtt({d["dr_id"] for dt in trovati for d in dt.get("drs", [])})
-        dts = [vista_pubblica(d, con_mqtt) for d in trovati]
+        dts = [vista_pubblica(d) for d in get_dt_db().DT.find(filtro).sort("created_at", -1)]
         return jsonify({"dts": dts}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -478,8 +366,7 @@ def get_public_dt(dt_id):
     dt = get_dt_db().DT.find_one({"dt_id": dt_id, "visibility": "public"})
     if not dt:
         return jsonify({"error": "Digital Twin not found"}), 404
-    con_mqtt = dr_con_mqtt({d["dr_id"] for d in dt.get("drs", [])})
-    return jsonify({"dt": vista_pubblica(dt, con_mqtt)}), 200
+    return jsonify({"dt": vista_pubblica(dt)}), 200
 
 
 # ---------------- gestione ----------------
@@ -495,14 +382,6 @@ def set_visibility(dt_id):
     dt = find_dt(dt_id)
     if not dt:
         return jsonify({"error": "Digital Twin not found"}), 404
-    # pubblico: le DR accettano le richieste dei servizi degli altri utenti; privato: non piu'
-    # (i servizi degli altri che le leggevano via HTTP smettono di ricevere dati)
-    if dt.get("drs"):
-        try:
-            set_dt_pubblico(dt["namespace"], dt["pod_name"], [d["port"] for d in dt["drs"]],
-                            visibilita == "public")
-        except ApiException as e:
-            return jsonify({"error": errore_k8s(e)}), 500
     get_dt_db().DT.update_one({"dt_id": dt_id}, {"$set": {"visibility": visibilita}})
     return jsonify({"message": f"Digital Twin is now {visibilita}", "visibility": visibilita}), 200
 

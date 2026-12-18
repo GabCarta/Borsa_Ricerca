@@ -138,82 +138,24 @@ with pagina_utente("pages/1_Create_DT.py"):
         for par, tipo in (dr.get("parameters") or {}).items()
         if tipo in TIPI_NUMERICI
     }
-    # tolgo dai servizi gli input di DR non piu' scelte (quelli dai DT pubblici restano)
+    # tolgo dai servizi gli input di DR non piu' scelte
     for srv in st.session_state["servizi_dt"]:
-        srv["inputs"] = [x for x in srv["inputs"]
-                         if x.get("source") == "public" or x in input_possibili.values()]
-
-
-    def cerca_dt_pubblici(testo):
-        # DT pubblici (anche degli altri utenti) per nome; la factory cerca in nome e descrizione
-        try:
-            r = factory("GET", "/api/public_dt", params={"q": testo} if testo else None)
-        except Exception as e:
-            st.error(f"Error connecting to DT_factory: {e}")
-            return []
-        if r.status_code != 200:
-            st.error(f"Error: {errore(r)}")
-            return []
-        # solo quelli con almeno un parametro numerico da usare come input
-        return [dt for dt in r.json().get("dts", []) if dt.get("exposed_parameters")]
+        srv["inputs"] = [x for x in srv["inputs"] if x in input_possibili.values()]
 
 
     def input_data(ammessi):
-        """Riquadro "Input data": sorgente My DRs o Public DT, poi l'elenco "Selected inputs"
-        con gli input di tutte le sorgenti (in session_state, perche' il dialogo si ridisegna)."""
+        """Riquadro "Input data": i parametri delle DR di questo DT, poi l'elenco "Selected inputs"
+        (in session_state, perche' il dialogo si ridisegna). I DT pubblici degli altri utenti
+        mostrano solo la loro struttura: i loro dati non si possono usare."""
         scelti = st.session_state["input_dialogo"]
-        fonte = st.radio("Source", ["My DRs", "Public DT"], horizontal=True)
-
-        if fonte == "My DRs":
-            opzioni = [k for k, v in input_possibili.items()
-                       if (not ammessi or v["parameter"] in ammessi) and v not in scelti]
-            if not input_possibili:
-                st.caption("No DR selected in step 2: choose your DRs there, or take the data from a public DT.")
-            nuovi = st.multiselect("Parameters of the DRs of this DT", opzioni, key="in_mie")
-            if st.button("Add to selected inputs", key="add_mie", disabled=not nuovi):
-                scelti.extend(input_possibili[x] for x in nuovi)
-                st.rerun(scope="fragment")
-        else:
-            testo = st.text_input("Search a public DT by name", key="in_cerca")
-            dts = cerca_dt_pubblici(testo.strip())
-            if not dts:
-                st.caption("No public DT with numeric parameters found.")
-                return
-            per_nome = {f"{dt['dt_name']} · by {'you' if dt.get('mine') else dt.get('owner_name') or '-'}"
-                        f" · {dt.get('category') or '-'}": dt for dt in dts}
-            dt = per_nome[st.selectbox("Public DT", list(per_nome))]
-            # parametri esposti dal DT: quelli numerici delle sue DR
-            esposti = {
-                f"{dr['dr_name']} / {par}": (dr, par)
-                for dr in dt.get("drs", [])
-                for par in dr.get("exposed", [])
-                if not ammessi or par in ammessi
-            }
-            nuovi = st.multiselect("Parameters exposed by this DT", list(esposti), key=f"in_pub_{dt['dt_id']}")
-            protocollo = st.radio(
-                "Protocol", ["HTTP", "MQTT"], horizontal=True, key="in_proto",
-                help="HTTP: the service reads the data from the API of the DR. "
-                     "MQTT: the service connects to the broker the DR is connected to.",
-            )
-            senza_mqtt = [esposti[x][0]["dr_name"] for x in nuovi
-                          if protocollo == "MQTT" and not esposti[x][0].get("mqtt")]
-            if senza_mqtt:
-                st.warning(f"{', '.join(sorted(set(senza_mqtt)))}: no MQTT broker, use HTTP.")
-            if st.button("Add to selected inputs", key="add_pub", disabled=not nuovi or bool(senza_mqtt)):
-                for x in nuovi:
-                    dr, par = esposti[x]
-                    nuovo = {
-                        "source": "public",
-                        "dt_id": dt["dt_id"],
-                        "dt_name": dt["dt_name"],
-                        "dr_id": dr["dr_id"],
-                        "dr_name": dr["dr_name"],
-                        "parameter": par,
-                        "protocol": protocollo.lower(),
-                    }
-                    if nuovo not in scelti:
-                        scelti.append(nuovo)
-                st.rerun(scope="fragment")
+        opzioni = [k for k, v in input_possibili.items()
+                   if (not ammessi or v["parameter"] in ammessi) and v not in scelti]
+        if not input_possibili:
+            st.caption("No DR selected in step 2: choose the DRs of this DT there.")
+        nuovi = st.multiselect("Parameters of the DRs of this DT", opzioni, key="in_mie")
+        if st.button("Add to selected inputs", key="add_mie", disabled=not nuovi):
+            scelti.extend(input_possibili[x] for x in nuovi)
+            st.rerun(scope="fragment")
 
 
     def elenco_input():
@@ -275,7 +217,8 @@ with pagina_utente("pages/1_Create_DT.py"):
     with card("services"):
         etichetta("3 · Services")
         if not dr_selezionate:
-            st.info("No DR selected: services that read data can still use the parameters of a public DT.")
+            st.info("No DR selected: you can add only the services that don't read DR data. "
+                    "Choose the Digital Replicas to enable the others.")
         colonne = st.columns(2)
         for i, (service_id, voce) in enumerate(catalogo.items()):
             col = colonne[i % 2]
@@ -283,8 +226,10 @@ with pagina_utente("pages/1_Create_DT.py"):
             autore = "" if voce.get("builtin", True) else f" · by {voce.get('author') or 'a user'}"
             col.markdown(f"**{voce['name']}**  \n<span class='muted'>{voce.get('description', '')}{autore}</span>",
                          unsafe_allow_html=True)
-            # gli input possono venire dalle DR di questo DT o da un DT pubblico
-            if col.button("Add", key=f"add_{service_id}"):
+            # un servizio che legge dati ha bisogno delle DR di questo DT
+            serve_dr = voce.get("min_inputs", 0) > 0 and not dr_selezionate
+            if col.button("Add", key=f"add_{service_id}", disabled=serve_dr,
+                          help="Choose the DRs in step 2 first" if serve_dr else None):
                 st.session_state["input_dialogo"] = []  # nuovo dialogo: nessun input scelto
                 add_service(service_id)
 
@@ -341,8 +286,7 @@ with pagina_utente("pages/1_Create_DT.py"):
             # gli input dei servizi che leggevano la DR originale ora leggono la copia
             servizi = [
                 dict(s, inputs=[
-                    dict(x, dr_id=nuovi_id[x["dr_id"]])
-                    if x.get("source") != "public" and x.get("dr_id") in nuovi_id else x
+                    dict(x, dr_id=nuovi_id[x["dr_id"]]) if x.get("dr_id") in nuovi_id else x
                     for x in s["inputs"]
                 ])
                 for s in servizi

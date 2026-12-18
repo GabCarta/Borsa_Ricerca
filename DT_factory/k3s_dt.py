@@ -381,58 +381,10 @@ def spawn_digital_twin(namespace, pod_name, drs, services):
         return False, f"K3s error: {e}"
 
 
-def indirizzo_interno(namespace, pod_name, porta):
-    # indirizzo di una DR dentro il cluster (Service <pod_name>), usato dai servizi degli altri DT
-    return f"http://{pod_name}.{namespace}.svc.cluster.local:{porta}"
-
-
-def set_dt_pubblico(namespace, pod_name, porte_dr, pubblico):
-    """
-    DT pubblico: la NetworkPolicy <pod_name>-public lascia arrivare alle porte delle sue DR
-    le richieste dei pod degli altri namespace utente (servizi che usano le DR come input HTTP).
-    Le altre porte (servizi, mongo) restano chiuse. DT privato: la policy viene cancellata.
-    Le NetworkPolicy si sommano: dt-isolation resta com'e'.
-    """
-    if not NETWORK_POLICY:
-        return
-    apps_v1, _, net_v1 = _api()
-    nome = f"{pod_name}-public"
-    if not pubblico or not porte_dr:
-        _cancella_se_esiste(net_v1.delete_namespaced_network_policy, nome, namespace)
-        return
-    deployment = apps_v1.read_namespaced_deployment(pod_name, namespace)
-    _crea_se_manca(
-        net_v1.create_namespaced_network_policy,
-        namespace,
-        client.V1NetworkPolicy(
-            metadata=client.V1ObjectMeta(
-                name=nome,
-                labels={"app": "digital-twin", "dt-name": pod_name},
-                owner_references=_owner(deployment),  # cancellata insieme al DT
-            ),
-            spec=client.V1NetworkPolicySpec(
-                pod_selector=client.V1LabelSelector(match_labels={"app": "digital-twin", "dt-name": pod_name}),
-                policy_types=["Ingress"],
-                ingress=[
-                    client.V1NetworkPolicyIngressRule(
-                        _from=[
-                            # pod di qualsiasi namespace utente (creati da ensure_namespace)
-                            client.V1NetworkPolicyPeer(
-                                namespace_selector=client.V1LabelSelector(match_labels={"app": "dt-platform"})
-                            )
-                        ],
-                        ports=[client.V1NetworkPolicyPort(port=int(p), protocol="TCP") for p in porte_dr],
-                    )
-                ],
-            ),
-        ),
-    )
-
-
 def delete_digital_twin(namespace, pod_name):
     # cancellando il Deployment il garbage collector cancella gli oggetti con l'ownerReference.
     # Li cancello anche uno per uno, nel caso uno fosse stato creato senza owner.
-    apps_v1, core_v1, net_v1 = _api()
+    apps_v1, core_v1, _ = _api()
     _cancella_se_esiste(
         apps_v1.delete_namespaced_deployment,
         pod_name,
@@ -441,8 +393,6 @@ def delete_digital_twin(namespace, pod_name):
     )
     _cancella_se_esiste(core_v1.delete_namespaced_service, pod_name, namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_service, f"{pod_name}-int", namespace)
-    if NETWORK_POLICY:
-        _cancella_se_esiste(net_v1.delete_namespaced_network_policy, f"{pod_name}-public", namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_config_map, pod_name, namespace)
     _cancella_se_esiste(core_v1.delete_namespaced_secret, pod_name, namespace)
     _cancella_se_esiste(

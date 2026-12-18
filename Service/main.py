@@ -9,9 +9,6 @@ Container di un'istanza di servizio nel pod del DT.
   code_file (stessa ConfigMap). Cosi' un servizio nuovo non richiede di ricostruire l'immagine.
 - Dati: legge e scrive solo nel db interno del DT (DATABASE_URL = localhost:27017),
   e solo le misure degli input assegnati a questa istanza.
-  Gli input con "source": "public" vengono da DR di DT pubblici (anche di altri utenti):
-  fonti_pubbliche.py li legge via HTTP (API getData della DR) o MQTT (broker della DR)
-  e li copia nel db interno, quindi le funzioni dei servizi li leggono come gli altri.
 - API HTTP sulla porta PORT. La porta non e' esposta fuori dal cluster (Service ClusterIP):
   la factory la raggiunge tramite il proxy dell'API di K3s, con i suoi permessi.
 """
@@ -28,7 +25,6 @@ from flask import Flask, jsonify, request
 from pymongo import MongoClient
 
 from default_service import SERVIZI
-from fonti_pubbliche import FontiPubbliche
 
 with open(os.environ["CONFIG_FILE"], "r", encoding="utf-8") as f:
     CONFIG = json.load(f)
@@ -90,14 +86,9 @@ else:
     log(stato["last_error"])
 
 
-fonti = FontiPubbliche(db, INPUTS, INTERVAL, log)
-
-
 def etichetta(inp):
     if inp is None:
         return "external"  # servizio senza input (es. external_ping)
-    if inp.get("source") == "public":
-        return f"{inp.get('dt_name')}/{inp.get('dr_name')}.{inp['parameter']}"
     return f"{inp['dr_id']}.{inp['parameter']}"
 
 
@@ -159,7 +150,6 @@ def status():
             "inputs": INPUTS,
             "params": PARAMS,
             "interval": INTERVAL,
-            "public_input_errors": fonti.errori,
             **stato,
         }
     ), 200
@@ -206,6 +196,5 @@ def logs():
 
 
 if __name__ == "__main__":
-    fonti.avvia()  # prima del ciclo: copia nel db del DT i dati delle DR pubbliche
     threading.Thread(target=ciclo, daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 6000)))

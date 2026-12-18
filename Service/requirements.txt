@@ -1,4 +1,3 @@
 flask
 pymongo
 numpy
-paho-mqtt

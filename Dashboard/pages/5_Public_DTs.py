@@ -1,7 +1,5 @@
 """DT pubblici: quelli che i proprietari hanno reso visibili a tutti gli utenti.
-I DT privati non compaiono qui: li vede solo chi li ha creati, in My DTs.
-I parametri numerici delle DR di un DT pubblico si possono usare come input dei propri servizi
-(Create DT, Add service, Input data, sorgente "Public DT")."""
+I DT privati non compaiono qui: li vede solo chi li ha creati, in My DTs."""
 
 import streamlit as st
 
@@ -15,8 +13,7 @@ if "logged_in" not in st.session_state or not st.session_state["logged_in"]:
 
 with pagina_utente("pages/5_Public_DTs.py"):
     st.title("Public Digital Twins")
-    intro("Digital Twins that their owners have made public. Their exposed parameters can be used as inputs "
-          "of your services: <b>Create DT</b>, <b>Add service</b>, source <b>Public DT</b>.")
+    intro("Digital Twins that their owners have made public. Private ones are visible only to their owner.")
 
     with card("search"):
         etichetta("Search")
@@ -59,8 +56,7 @@ with pagina_utente("pages/5_Public_DTs.py"):
                 unsafe_allow_html=True,
             )
             st.markdown(
-                f"<p class='muted'>{dt.get('location') or 'no location'} · created {dt.get('created_at') or '-'}"
-                f" · {len(dt.get('drs', []))} DR · {dt.get('exposed_parameters', 0)} exposed parameters</p>",
+                f"<p class='muted'>{dt.get('location') or 'no location'} · created {dt.get('created_at') or '-'}</p>",
                 unsafe_allow_html=True,
             )
             if dt.get("description"):
@@ -69,12 +65,8 @@ with pagina_utente("pages/5_Public_DTs.py"):
             with st.expander("Replicas and services"):
                 st.write("**Digital Replicas:**")
                 for dr in dt.get("drs", []):
-                    # in grassetto i parametri esposti (numerici): si possono usare come input
-                    esposti = dr.get("exposed", [])
-                    parametri_dr = ", ".join(f"**{p}**" if p in esposti else p
-                                             for p in dr.get("parameters", {})) or "-"
-                    protocolli = "HTTP, MQTT" if dr.get("mqtt") else "HTTP"
-                    st.write(f"- {dr.get('dr_name')}: {parametri_dr} ({protocolli})")
+                    parametri_dr = ", ".join(dr.get("parameters", {}).keys()) or "-"
+                    st.write(f"- {dr.get('dr_name')}: {parametri_dr}")
 
                 st.write("**Services:**")
                 for srv in dt.get("services", []):
